@@ -437,7 +437,7 @@ function _init()
     set_mode(START_MODE)
   end
   pad_layout()
-  frameskip(is_rgb30 and 1 or 4)
+  frameskip(4)
   if rawkeys then rawkeys(true) end
   list_roms()
   if (AUTO or AUTOPLAY) and files[1] then open_rom(files[1]) end
@@ -670,7 +670,10 @@ function _draw()
     print(string.format("PC %06X%s%s  nmi %02X  reads %04X %04X %04X  frames %d", d.pc, d.wai and " WAI" or "", d.stp and " STP" or "", d.nmi, d.io[1], d.io[3], d.io[6], d.frames), 4, 68, 0x00FF00)
     print(d.us .. string.format("  copy %.1f blit %.1f ms  lua %.0f ms", draw_ms[1], draw_ms[2], stat(1)), 4, 20, 0x00FF00)
   end
-  if MINI or (show_fps and not AUTO) then print(string.format("%d fps  %.1f upd/s  pic 1/%d", stat(2), last_ups, every), 4, 4, 0x00FF00) end   -- one line: the loop, the machine (updates a second), the picture rate
+  if MINI or (show_fps and not AUTO) then
+    print(string.format("%d fps  %.1f upd/s  pic 1/%d", stat(2), last_ups, every), 4, 4, 0x00FF00)   -- one line: the loop, the machine (updates a second), the picture rate
+    if show_fps and dbg and dbg.us then print(dbg.us, 4, 16, 0x00FF00) end
+  end
   if state == "menu" then
     rectfill(SCREEN_W // 2 - 110, menu_top(), 220, 276, 0x101820)
     rect(SCREEN_W // 2 - 110, menu_top(), 220, 276, 0xFFD050)

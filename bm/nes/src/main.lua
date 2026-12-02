@@ -341,7 +341,7 @@ function _init()
     set_mode(START_MODE)
   end
   pad_layout()
-  frameskip(is_rgb30 and 1 or 4)
+  frameskip(4)
   if rawkeys then rawkeys(true) end
   list_roms()
   if AUTOPLAY and files[1] then open_rom(files[1]) end
