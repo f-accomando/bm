@@ -357,7 +357,9 @@ local function layout(lines)
     return
   end
   gpu_pic = false
-  if mode == "fit" then
+  if mode == "full" then
+    w, h = SCREEN_W, SCREEN_H
+  elseif mode == "fit" then
     w, h = (SCREEN_H * 4) // 3, SCREEN_H
     if w > SCREEN_W then w = SCREEN_W; h = (SCREEN_W * 3) // 4 end
   else
@@ -371,7 +373,7 @@ local function layout(lines)
   dx, dy = (SCREEN_W - dw) // 2, (SCREEN_H - dh) // 2
 end
 
-local MODE_LABEL = { sharp = "Scale: sharp", native = "Scale: native 256x256", gpu2 = "Scale: GPU 2x (540p)", gpu3 = "Scale: GPU 3x (720p)", fit = "Scale: fit 4:3" }
+local MODE_LABEL = { sharp = "Scale: sharp", native = "Scale: native 256x256", gpu2 = "Scale: GPU 2x (540p)", gpu3 = "Scale: GPU 3x (720p)", fit = "Scale: fit 4:3", full = "Scale: full screen" }
 function mode_label() return MODE_LABEL[mode] end
 
 -- Changes the scale mode. The GPU modes ask for a bigger screen (screen() takes effect at the next frame); a console that cannot give it keeps the mode it had.
@@ -380,7 +382,8 @@ function set_mode(m)
   if m == "native" then ok = screen(256, 256)   -- the console puts it in the middle of a 480x270 screen: 4x at whole pixels on a 1080p TV
   elseif m == "gpu2" then ok = screen(960, 540)
   elseif m == "gpu3" then ok = screen(1280, 720)
-  elseif screen and SCREEN_W ~= 640 and (mode == "gpu2" or mode == "gpu3" or mode == "native") then screen(640, 360) end
+  elseif m == "full" then ok = screen and screen(360, 360) or false
+  elseif screen and SCREEN_W ~= 640 and (mode == "gpu2" or mode == "gpu3" or mode == "native" or mode == "full") then screen(640, 360) end
   if not ok then return false end
   mode = m
   layout(cur_lines)
@@ -388,7 +391,7 @@ function set_mode(m)
 end
 
 function next_mode()
-  local order = { "sharp", "native", "gpu2", "gpu3", "fit" }
+  local order = { "sharp", "native", "gpu2", "gpu3", "fit", "full" }
   local i = 1
   for k = 1, #order do if order[k] == mode then i = k end end
   for step = 1, #order do
@@ -399,7 +402,11 @@ end
 
 function _init()
   layout(cur_lines)
-  if START_MODE ~= mode then set_mode(START_MODE) end
+  if START_MODE == "native" and screen and screen(360, 360) then
+    set_mode("full")
+  elseif START_MODE ~= mode then
+    set_mode(START_MODE)
+  end
   pad_layout()
   frameskip(4)
   if rawkeys then rawkeys(true) end
