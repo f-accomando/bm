@@ -357,7 +357,7 @@ local function layout(lines)
     return
   end
   gpu_pic = false
-  if mode == "full" then
+  if mode == "full" or mode == "blend" or mode == "crt" or mode == "trinitron" then
     w, h = SCREEN_W, SCREEN_H
   elseif mode == "fit" then
     w, h = (SCREEN_H * 4) // 3, SCREEN_H
@@ -373,7 +373,7 @@ local function layout(lines)
   dx, dy = (SCREEN_W - dw) // 2, (SCREEN_H - dh) // 2
 end
 
-local MODE_LABEL = { sharp = "Scale: sharp", native = "Scale: native 256x256", gpu2 = "Scale: GPU 2x (540p)", gpu3 = "Scale: GPU 3x (720p)", fit = "Scale: fit 4:3", full = "Scale: full screen" }
+local MODE_LABEL = { sharp = "Scale: sharp", native = "Scale: native 256x256", gpu2 = "Scale: GPU 2x (540p)", gpu3 = "Scale: GPU 3x (720p)", fit = "Scale: fit 4:3", full = "Scale: full screen", blend = "Scale: soft blend", crt = "Scale: CRT blend", trinitron = "Scale: CRT Trinitron" }
 function mode_label() return MODE_LABEL[mode] end
 
 -- Changes the scale mode. The GPU modes ask for a bigger screen (screen() takes effect at the next frame); a console that cannot give it keeps the mode it had.
@@ -383,7 +383,8 @@ function set_mode(m)
   elseif m == "gpu2" then ok = screen(960, 540)
   elseif m == "gpu3" then ok = screen(1280, 720)
   elseif m == "full" then ok = screen and screen(360, 360) or false
-  elseif screen and SCREEN_W ~= 640 and (mode == "gpu2" or mode == "gpu3" or mode == "native" or mode == "full") then screen(640, 360) end
+  elseif m == "blend" or m == "crt" or m == "trinitron" then ok = screen and screen(720, 720) or false
+  elseif screen and SCREEN_W ~= 640 and (mode == "gpu2" or mode == "gpu3" or mode == "native" or mode == "full" or mode == "blend" or mode == "crt" or mode == "trinitron") then screen(640, 360) end
   if not ok then return false end
   mode = m
   layout(cur_lines)
@@ -391,7 +392,7 @@ function set_mode(m)
 end
 
 function next_mode()
-  local order = { "sharp", "native", "gpu2", "gpu3", "fit", "full" }
+  local order = { "sharp", "native", "gpu2", "gpu3", "fit", "full", "blend", "crt", "trinitron" }
   local i = 1
   for k = 1, #order do if order[k] == mode then i = k end end
   for step = 1, #order do
@@ -540,7 +541,10 @@ function _draw()
     lines = snes_draw(nil, dx, dy)
     direct = lines ~= nil
   end
-  if not direct then lines = snes_draw(scr, dw, dh) end
+  if not direct then
+    local filt = (mode == "blend" or mode == "crt" or mode == "trinitron") and mode or nil
+    lines = snes_draw(scr, dw, dh, filt)
+  end
   local t1 = time()
   if lines ~= cur_lines then cur_lines = lines; layout(lines) end   -- the next picture has the new size
   if dx > 0 then                                   -- the screen has two buffers: the margins are cleared every frame

@@ -83,6 +83,122 @@ int l_snes_frame(lua_State *L)
     return 0;
 }
 
+static inline uint16_t rgb565_mix50(uint16_t a, uint16_t b)
+{
+    return (uint16_t)(((a & 0xF7DEu) >> 1) + ((b & 0xF7DEu) >> 1) + (a & b & 0x0821u));
+}
+
+static inline uint16_t rgb565_mix75(uint16_t a, uint16_t b)
+{
+    return rgb565_mix50(a, rgb565_mix50(a, b));
+}
+
+static inline uint16_t rgb565_dim62(uint16_t a)
+{
+    const uint16_t h = (a & 0xF7DEu) >> 1;          /* 50% */
+    return rgb565_mix50(h, rgb565_mix50(a, h));     /* 62.5% */
+}
+
+/* Pre-blends source pixels with horizontal and vertical neighbors in RGB565. */
+static void snes_hv_blend(const uint16_t *src, uint16_t *dst, int lines, int strong)
+{
+    for (int y = 0; y < lines; y++) {
+        const uint16_t *ru = src + (size_t)(y > 0 ? y - 1 : 0) * SNES_W;
+        const uint16_t *rc = src + (size_t)y * SNES_W;
+        const uint16_t *rd = src + (size_t)(y + 1 < lines ? y + 1 : lines - 1) * SNES_W;
+        uint16_t *out = dst + (size_t)y * SNES_W;
+        for (int x = 0; x < SNES_W; x++) {
+            const uint16_t c = rc[x];
+            const uint16_t l = x > 0 ? rc[x - 1] : c;
+            const uint16_t r = x + 1 < SNES_W ? rc[x + 1] : c;
+            const uint16_t hv = rgb565_mix50(rgb565_mix50(l, r), rgb565_mix50(ru[x], rd[x]));
+            const uint16_t soft = rgb565_mix75(c, hv);
+            out[x] = strong ? rgb565_mix50(c, soft) : soft;
+        }
+    }
+}
+
+static void snes_blit_filtered(const uint16_t *src, int lines, uint16_t *dst, int w, int dw, int dh, int mode)
+{
+    static uint16_t bsrc[240 * SNES_W];
+    static uint16_t x0[1280], x1[1280];
+    static uint8_t xmix[1280];
+    if (lines > 240)
+        lines = 240;
+    static const uint16_t grille_mask[3] = { 0xF800u, 0x07E0u, 0x001Fu };
+    snes_hv_blend(src, bsrc, lines, mode >= 2);
+    const int xden = dw > 1 ? dw - 1 : 1;
+    for (int x = 0; x < dw; x++) {
+        const int pos = (x * (SNES_W - 1) * 256) / xden;
+        const int ix = pos >> 8;
+        const int frac = pos & 255;
+        if (frac < 96 || ix + 1 >= SNES_W) {
+            x0[x] = (uint16_t)ix;
+            x1[x] = (uint16_t)ix;
+            xmix[x] = 0;
+        } else if (frac > 160) {
+            x0[x] = (uint16_t)(ix + 1);
+            x1[x] = (uint16_t)(ix + 1);
+            xmix[x] = 0;
+        } else {
+            x0[x] = (uint16_t)ix;
+            x1[x] = (uint16_t)(ix + 1);
+            xmix[x] = 1;
+        }
+    }
+    const int yden = dh > 1 ? dh - 1 : 1;
+    int prev = -1;
+    for (int y = 0; y < dh; y++) {
+        uint16_t *row = dst + (size_t)y * (size_t)w;
+        int sy0, sy1 = -1;
+        if (mode == 1) {
+            const int pos = (y * (lines - 1) * 256) / yden;
+            const int iy = pos >> 8;
+            const int frac = pos & 255;
+            if (frac < 96 || iy + 1 >= lines) {
+                sy0 = iy;
+            } else if (frac > 160) {
+                sy0 = iy + 1;
+            } else {
+                sy0 = iy;
+                sy1 = iy + 1;
+            }
+        } else {
+            sy0 = y * lines / dh;
+        }
+        if (sy1 < 0 && sy0 == prev && (mode < 2 || (y % 3) != 2)) {
+            memcpy(row, row - w, (size_t)dw * sizeof(uint16_t));
+            continue;
+        }
+        const uint16_t *s0 = bsrc + (size_t)sy0 * SNES_W;
+        if (sy1 < 0) {
+            for (int x = 0; x < dw; x++)
+                row[x] = xmix[x] ? rgb565_mix50(s0[x0[x]], s0[x1[x]]) : s0[x0[x]];
+            prev = sy0;
+        } else {
+            const uint16_t *s1 = bsrc + (size_t)sy1 * SNES_W;
+            for (int x = 0; x < dw; x++) {
+                const uint16_t p0 = xmix[x] ? rgb565_mix50(s0[x0[x]], s0[x1[x]]) : s0[x0[x]];
+                const uint16_t p1 = xmix[x] ? rgb565_mix50(s1[x0[x]], s1[x1[x]]) : s1[x0[x]];
+                row[x] = rgb565_mix50(p0, p1);
+            }
+            prev = -1;
+        }
+        if (mode == 3) {
+            for (int x = 0; x < dw; x++) {
+                const uint16_t c = row[x];
+                row[x] = rgb565_mix75(c, rgb565_mix50(c, c & grille_mask[x % 3]));
+            }
+            prev = -1;
+        }
+        if (mode >= 2 && (y % 3) == 2) {
+            for (int x = 0; x < dw; x++)
+                row[x] = rgb565_dim62(row[x]);
+            prev = -1;
+        }
+    }
+}
+
 int snes_blit_target(lua_State *L, const uint16_t *src, int lines, const char *who)
 {
     int w, h;
@@ -92,14 +208,18 @@ int snes_blit_target(lua_State *L, const uint16_t *src, int lines, const char *w
     const int dw = (int)luaL_optinteger(L, 2, SNES_W), dh = (int)luaL_optinteger(L, 3, lines);
     if (dw < 1 || dh < 1 || dw > w || dh > h)
         return luaL_error(L, "%s: the size %dx%d does not fit the target (%dx%d)", who, dw, dh, w, h);
-    if (dw == SNES_W && dh == lines) {
+    if (dw > 1280)
+        return luaL_error(L, "%s: at most 1280 pixels wide", who);
+    const char *filt = luaL_optstring(L, 4, NULL);
+    const int mode = filt ? (strcmp(filt, "trinitron") == 0 ? 3 : strcmp(filt, "crt") == 0 ? 2 : strcmp(filt, "blend") == 0 ? 1 : 0) : 0;
+    if (mode != 0) {
+        snes_blit_filtered(src, lines, dst, w, dw, dh, mode);
+    } else if (dw == SNES_W && dh == lines) {
         for (int y = 0; y < lines; y++)
             memcpy(dst + (size_t)y * (size_t)w, src + (size_t)y * SNES_W, SNES_W * sizeof(uint16_t));
     } else {
         /* nearest neighbour to dw x dh: a table of the source column of each column, and a row that repeats is a copy */
         static uint16_t xmap[1280];
-        if (dw > 1280)
-            return luaL_error(L, "%s: at most 1280 pixels wide", who);
         for (int x = 0; x < dw; x++)
             xmap[x] = (uint16_t)(x * SNES_W / dw);
         int prev = -1;
