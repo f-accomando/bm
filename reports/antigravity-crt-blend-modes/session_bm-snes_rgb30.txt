@@ -3,56 +3,56 @@ kind: session
 kernel: v0.2.5-2532-ge8b6a327-dirty
 branch: antigravity/crt-blend-modes
 board: RGB30
-date: 2026-12-02 17:04:17
+date: 2026-12-02 20:14:07
 file: session_bm-snes_rgb30.txt
 
 session of "bm SNES" (the last one: the next run of this game replaces this file)
-options bm3d 7.37 mali3d=1 gpu3d_vs=2 gpu3d_queue=2 3d=none later=0 2d=0 impostor=0 fast=0
-screen 720x720, 4043 frames in 100.0 s, 40.4 fps
+options bm3d 7.37 gpu3d=off 3d=none later=0 2d=0 impostor=0 fast=0
+screen 720x720, 1635 frames in 50.1 s, 32.5 fps
 3D: ARM or none
 
-time of _update + _draw (+ the 3D's wait): avg 14.2 ms, max 897.3 ms, 1439 frames over 16.7 ms
-memory: Lua peak 1280 KB, data 516 KB; code 5102 tokens; busiest frame 3k Lua instructions
-frames that were shown after more than 1.5 frames: 1439
+time of _update + _draw (+ the 3D's wait): avg 19.9 ms, max 74.8 ms, 1032 frames over 16.7 ms
+memory: Lua peak 1033 KB, data 516 KB; code 5102 tokens; busiest frame 3k Lua instructions
+frames that were shown after more than 1.5 frames: 1032
 
 time from one picture to the next:
-  <= 18 ms (60 fps)    2603
+  <= 18 ms (60 fps)    603
   <= 25 ms             0
-  <= 34 ms (30 fps)    995
-  <= 50 ms             1
-  <= 100 ms            442
-  > 100 ms (a freeze)  1
+  <= 34 ms (30 fps)    716
+  <= 50 ms             2
+  <= 100 ms            313
+  > 100 ms (a freeze)  0
 
-the frame in its parts (as the overlay, 4042 frames; ms a frame, % of the 16.7 ms of a frame):
-  update           4.5   27%
-  draw (no 3D)    19.2  115%
+the frame in its parts (as the overlay, 1634 frames; ms a frame, % of the 16.7 ms of a frame):
+  update           7.9   47%
+  draw (no 3D)    22.3  134%
   3D calls         0.0    0%
-  audio            0.1    1%
+  audio            0.2    1%
   GPU wait         0.0    0%
-  all             23.9  143%
+  all             30.5  183%
 the 2D calls of the draw (ms a frame, calls a frame; the time of each call as the cartridge waits for it):
   map        0.0 ms  0.0 calls
   spr        0.0 ms  0.0 calls
   sspr       0.0 ms  0.0 calls
   stack      0.0 ms  0.0 calls
-  print      0.1 ms  9.0 calls
-  shapes     0.0 ms  0.9 calls
-  all        0.2 ms  9.9 calls (of the draw's 19.2 ms: the rest is Lua, the light, the 3D)
+  print      0.0 ms  1.4 calls
+  shapes     0.0 ms  0.2 calls
+  all        0.0 ms  1.6 calls (of the draw's 22.3 ms: the rest is Lua, the light, the 3D)
 audio interrupt: 0.7% of the CPU's time (mean), 0.8% at most in a second
 GPU wait: 0.0% of the frames' work; the GPU set the pace (the ARM waited more than 2 ms for it) in 0.0% of the frames
 
 the longest frames (wall = picture to picture; cpu = _update + _draw; outside = wall - cpu - copy:
 time spent in neither, e.g. the SD card, the GPU or the machine itself; ms):
   frame  at s    wall    cpu   upd  draw    3D  copy outside  k-instr  lua KB  updates
-    573    10.4   897.9  897.3 893.5    3.8   0.0   0.0     0.5        1      653        1
-   1471    25.5    66.7   50.1  29.9   20.1   0.0   0.0    16.5        2     1199        3
-   1473    25.7    66.7   59.6  39.4   20.2   0.0   0.0     7.0        3     1202        4
-   1474    25.7    66.7   50.6  30.4   20.1   0.0   0.0    16.0        2     1203        3
-   1476    25.9    66.7   58.6  38.4   20.1   0.0   0.0     8.0        3     1205        4
-   1477    25.9    66.7   50.0  29.8   20.1   0.0   0.0    16.6        2     1205        3
-   1479    26.1    66.7   59.0  38.9   20.1   0.0   0.0     7.6        3     1207        4
-   1480    26.1    66.7   50.3  30.1   20.2   0.0   0.0    16.3        1     1208        3
-   1482    26.3    66.7   58.5  38.3   20.1   0.0   0.0     8.1        2     1209        4
-   1483    26.3    66.7   50.2  30.0   20.2   0.0   0.0    16.4        2     1210        3
-   1485    26.5    66.7   58.6  38.5   20.0   0.0   0.0     8.0        2     1212        4
-   1486    26.5    66.7   50.5  30.3   20.1   0.0   0.0    16.2        2     1212        3
+   1543    47.5    83.3   74.8  10.8   64.0   0.0   0.0     8.5        2      910        3
+    611    11.5    66.7   49.9  29.7   20.2   0.0   0.0    16.7        2      810        3
+    617    11.9    66.7   59.2  39.0   20.2   0.0   0.0     7.4        3      814        4
+    605    11.1    66.7   50.3  30.0   20.2   0.0   0.0    16.3        2      805        3
+    606    11.2    66.7   59.0  38.7   20.2   0.0   0.0     7.6        2      806        4
+    608    11.3    66.7   59.4  39.2   20.2   0.0   0.0     7.2        2      808        4
+    609    11.4    66.7   50.9  30.6   20.3   0.0   0.0    15.7        2      808        3
+    612    11.6    66.7   58.9  38.6   20.2   0.0   0.0     7.7        2      811        4
+    614    11.7    66.7   49.9  29.7   20.2   0.0   0.0    16.7        2      812        3
+    615    11.8    66.7   59.6  39.3   20.2   0.0   0.0     7.0        3      813        4
+    620    12.1    66.7   59.0  38.7   20.2   0.0   0.0     7.6        3      817        4
+    621    12.2    66.7   50.7  30.4   20.3   0.0   0.0    15.9        2      818        3
