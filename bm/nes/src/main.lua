@@ -240,6 +240,7 @@ local function open_rom(d)
   state = "run"
   frames = 0
   dbg = nil
+  win_n, win_t, win_last, win_dr, win_u, win_d = 0, 0, nil, 0, 0, 0
   lg.last = nil; lg.t0 = nil
 end
 
@@ -332,13 +333,15 @@ function _init()
   if devkit then devkit(0) end
   if devkit_chord then devkit_chord(false) end
   layout()
+  local is_rgb30 = false
   if START_MODE == "native" and screen and screen(360, 360) then
+    is_rgb30 = true
     set_mode("full")
   elseif START_MODE ~= mode then
     set_mode(START_MODE)
   end
   pad_layout()
-  frameskip(4)
+  frameskip(is_rgb30 and 1 or 4)
   if rawkeys then rawkeys(true) end
   list_roms()
   if AUTOPLAY and files[1] then open_rom(files[1]) end

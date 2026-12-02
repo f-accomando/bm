@@ -299,6 +299,7 @@ local function open_rom(d)
   log("snes rom " .. rom_name)
   state = "run"
   frames = 0
+  win_n, win_t, win_last, win_dr, win_u, win_d = 0, 0, nil, 0, 0, 0
 end
 
 local dx, dy, dw, dh = 0, 0, SW, SH            -- where and how big the picture is on the screen
@@ -436,7 +437,7 @@ function _init()
     set_mode(START_MODE)
   end
   pad_layout()
-  frameskip(4)
+  frameskip(is_rgb30 and 1 or 4)
   if rawkeys then rawkeys(true) end
   list_roms()
   if (AUTO or AUTOPLAY) and files[1] then open_rom(files[1]) end
