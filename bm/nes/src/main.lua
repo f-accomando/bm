@@ -249,6 +249,7 @@ local dx, dy, dw, dh = 0, 0, SW, SH            -- where and how big the picture 
 -- picture 2 or 3 times bigger (nes_to_sheet and sspr)
 local gmesh
 local pic_new = true                       -- the machine made a picture since the last nes_to_sheet
+local scr_dirty = true
 local gpu_pic, gpu_zoom = false, 3             -- the picture goes by the sprite sheet and sspr (no render target)
 local last_sw, last_sh = 0, 0
 local function layout()
@@ -274,6 +275,7 @@ local function layout()
   if w ~= dw or h ~= dh or not scr then
     dw, dh = w, h
     scr = target_create(dw, dh)             -- the machine scales its picture into it: the kernel's own scaling is slow
+    scr_dirty = true
   end
   dx, dy = (SCREEN_W - dw) // 2, (SCREEN_H - dh) // 2
 end
@@ -318,6 +320,7 @@ function next_filter()
   local i = 1
   for k = 1, #order do if order[k] == filt then i = k end end
   filt = order[i % #order + 1]
+  scr_dirty = true
   if (mode == "full" or mode == "fit") and screen then
     local sq = (filt == "off") and 360 or 720
     screen(sq, sq)
@@ -326,6 +329,8 @@ function next_filter()
 end
 
 function _init()
+  if devkit then devkit(0) end
+  if devkit_chord then devkit_chord(false) end
   layout()
   if START_MODE == "native" and screen and screen(360, 360) then
     set_mode("full")
@@ -461,7 +466,11 @@ function _draw()
     if state == "run" then win_dr = win_dr + 1 end
     if state ~= "run" then lg.last = nil; lg.t0 = nil elseif log_on then log_draw(0) end
   else
-    nes_draw(scr, dw, dh, filt ~= "off" and filt or nil)
+    if pic_new or scr_dirty then
+      nes_draw(scr, dw, dh, filt ~= "off" and filt or nil)
+      pic_new = false
+      scr_dirty = false
+    end
     local t1 = time()
     if dx > 0 then                             -- the screen has two buffers: the margins are cleared every frame
       rectfill(0, 0, dx, SCREEN_H, 0)

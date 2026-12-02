@@ -166,6 +166,7 @@ local snap                                         -- the test build's kept line
 --   2026-11-11 (Super Mario World, Pi Zero W): the old rule took the cost of the update and the draw of a light scene at 1/2 (9.9 ms) and went to 1/1; the
 --   scene came back to a PPU of 9 ms and the loop fell to 37 pictures a second for two seconds. The predicted frame at 1/1 is 17.7 ms: it stays at 1/2.
 local MAX_EVERY = 6        -- the coarsest picture rate: 1/6 (10 pictures a second). Doom on the Pi Zero W (Super FX drawing the 3D view) is over budget at 1/4: PPU 8.8 ms and the draw 3.2 ms a picture
+local is_rgb30 = false
 local every, win_n, win_t, win_last, cooldown, good = 3, 0, 0, nil, 0, 0
 local win_dr, win_u, win_d, stepped = 0, 0, 0, false     -- draws, update ms and draw ms in the window; the last move was a step to a finer level
 local dbg, dbg_n = nil, 0                    -- the last debug table and a counter of draws
@@ -196,14 +197,16 @@ local function adapt()
     last_ups, last_dps = ups, dps
     if ups < 57 or dps < 50 then
       good = 0
-      if every < MAX_EVERY then every = every + 1; cooldown = stepped and 3600 or 900 end
+      if every < MAX_EVERY then every = every + 1; cooldown = is_rgb30 and 120 or (stepped and 3600 or 900) end
       stepped = false
     elseif ups >= 58.8 and dps >= 55 then
       good = good + 1
       stepped = false                                  -- the last step held for a window: it was not the cause
       local room = frame_ms(every - 1)                  -- the cost of the finer level, predicted; the old rule (the cost now) when there are no times
-      if good >= 3 and every > 1 and cooldown == 0 and (room and room < (every == 2 and 14 or 13) or not room and cost < (every == 2 and 11 or 13)) then every = every - 1; good = 0; stepped = true
-      elseif good >= 3 then good = 3 end
+      local need = is_rgb30 and 1 or 3
+      local limit = is_rgb30 and 15.5 or (every == 2 and 14 or 13)
+      if good >= need and every > 1 and cooldown == 0 and (room and room < limit or not room and cost < (every == 2 and 11 or 13)) then every = every - 1; good = 0; stepped = true
+      elseif good >= need then good = need end
     else
       good = 0; stepped = false
     end
@@ -343,6 +346,7 @@ function log_draw(dm)
 end
 local GPU_EMPTY = false                    -- a test: no picture, to time the empty 720p frame
 local pic_new = true                       -- the machine made a picture since the last snes_to_sheet
+local scr_dirty = true
 local GPU3D = true                         -- call zclear() so that the GPU draws the 2D (needed at 1280x720)
 local gpu_pic, gpu_zoom = false, 3             -- the picture goes by the sprite sheet and sspr (no render target)
 local last_sw, last_sh = 0, 0
@@ -369,6 +373,7 @@ local function layout(lines)
   if w ~= dw or h ~= dh or not scr then
     dw, dh = w, h
     scr = target_create(dw, dh)             -- the machine scales its picture into it: the kernel's own scaling is slow
+    scr_dirty = true
   end
   dx, dy = (SCREEN_W - dw) // 2, (SCREEN_H - dh) // 2
 end
@@ -410,6 +415,7 @@ function next_filter()
   local i = 1
   for k = 1, #order do if order[k] == filt then i = k end end
   filt = order[i % #order + 1]
+  scr_dirty = true
   if (mode == "full" or mode == "fit") and screen then
     local sq = (filt == "off") and 360 or 720
     screen(sq, sq)
@@ -418,9 +424,14 @@ function next_filter()
 end
 
 function _init()
+  if devkit then devkit(0) end
+  if devkit_chord then devkit_chord(false) end
   layout(cur_lines)
-  if START_MODE == "native" and screen and screen(360, 360) then
-    set_mode("full")
+  if screen and screen(360, 360) then
+    is_rgb30 = true
+    every = 1
+    if START_MODE == "native" then set_mode("full")
+    elseif START_MODE ~= mode then set_mode(START_MODE) end
   elseif START_MODE ~= mode then
     set_mode(START_MODE)
   end
@@ -499,27 +510,51 @@ function _update()
   kscan()
 end
 
+-- The keys of the list as chips (prompt()): the keyboard's when it was used last, else the pad's.
+local function list_footer()
+  if not prompt then
+    print("Enter or A play   R or X refresh   L2+R2 menu", 16, SCREEN_H - 24, 0x8090A0)
+    return
+  end
+  local x, y = 8, SCREEN_H - 40
+  local function item(key, text)
+    x = prompt(key, x, y) + 4
+    print(text, x, y, 0x90A0B0)
+    x = x + #text * 8 + 10
+  end
+  if lastinput and lastinput() == "keyboard" then
+    item("enter", "play"); item("r", "refresh"); item("esc", "menu")
+    print("WASD UIOP=YXBA QE=LR ,=Sel .=Start", 8, y + 20, 0x90A0B0)
+  else
+    item("A", "play"); item("X", "refresh")
+    x, y = 8, y + 20
+    item("L2", "+"); item("R2", "held: menu")
+  end
+end
+
 function _draw()
   if state == "browse" then
     cls(0x101820)
     print("bm SNES", 16, 12, 0xFFD050, 2)
-    print("Put .sfc or .smc files in the /snes folder of the SD card.", 16, 56, 0x8090A0)
+    print("Put .sfc or .smc files in the /snes", 16, 48, 0x8090A0)
+    print("folder of the SD card.", 16, 66, 0x8090A0)
     if #files == 0 then print("No ROM found.", 16, 100, 0xFFFFFF) end
     local y = 90
     rom_scroll()
     local last = math.min(#files, top + rom_rows() - 1)
+    local maxc = math.max(18, (SCREEN_W - 140) // 8)
     for i = top, last do
       local f = files[i]
       local c = (i == sel) and 0xFFFFFF or 0x90A0B0
       if i == sel then rectfill(10, y - 1, SCREEN_W - 20, 17, 0x304860) end
-      print(f.name:sub(1, 48), 16, y, c)
+      print(f.name:sub(1, maxc), 16, y, c)
       print(string.format("%d KB", f.size // 1024), SCREEN_W - 120, y, c)
       y = y + 18
     end
     if top > 1 then print("^", SCREEN_W - 20, 72, 0x8090A0) end
-    if last < #files then print("v " .. (#files - last) .. " more", SCREEN_W - 100, SCREEN_H - 40, 0x8090A0) end
-    if msg then print(msg, 16, SCREEN_H - 56, 0xFF6060) end
-    print("Enter or A play   R or X refresh   in game: Esc (keyboard) or hold L2+R2 (pad) for the menu", 16, SCREEN_H - 24, 0x8090A0)
+    if last < #files then print("v " .. (#files - last) .. " more", SCREEN_W - 100, SCREEN_H - 56, 0x8090A0) end
+    if msg then print(msg, 16, SCREEN_H - 72, 0xFF6060) end
+    list_footer()
     return
   end
   if SCREEN_W ~= last_sw or SCREEN_H ~= last_sh then layout(cur_lines) end   -- screen() took effect
@@ -559,7 +594,13 @@ function _draw()
     direct = lines ~= nil
   end
   if not direct then
-    lines = snes_draw(scr, dw, dh, filt ~= "off" and filt or nil)
+    if pic_new or scr_dirty then
+      lines = snes_draw(scr, dw, dh, filt ~= "off" and filt or nil)
+      pic_new = false
+      scr_dirty = false
+    else
+      lines = cur_lines
+    end
   end
   local t1 = time()
   if lines ~= cur_lines then cur_lines = lines; layout(lines) end   -- the next picture has the new size
