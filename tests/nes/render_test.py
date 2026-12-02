@@ -138,7 +138,7 @@ def main():
           moved["ntsc"] > 0 and 0.80 < moved["pal"] / moved["ntsc"] < 0.87)
     menu_keys = ["10 pad 1 a", "12 pad 1 none", "20 pad 1 l2 r2", "60 pad 1 none"]
     t = 70
-    for key in ("down", "down", "down", "down", "a", "a"):           # Region: Auto -> NTSC -> PAL
+    for key in ("down", "down", "down", "down", "down", "a", "a"):           # Region: Auto -> NTSC -> PAL
         menu_keys += ["%d pad 1 %s" % (t, key), "%d pad 1 none" % (t + 2)]
         t += 6
     menu_keys.append("%d shot region" % (t + 4))

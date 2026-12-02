@@ -262,7 +262,7 @@ local function layout()
     return
   end
   gpu_pic = false
-  if mode == "full" or mode == "blend" or mode == "crt" or mode == "trinitron" then
+  if mode == "full" then
     w, h = SCREEN_W, SCREEN_H
   elseif mode == "fit" then
     w, h = (SCREEN_H * 4) // 3, SCREEN_H
@@ -278,21 +278,25 @@ local function layout()
   dx, dy = (SCREEN_W - dw) // 2, (SCREEN_H - dh) // 2
 end
 
-local MODE_LABEL = { sharp = "Scale: sharp", native = "Scale: native 256x256", gpu2 = "Scale: GPU 2x (540p)", gpu3 = "Scale: GPU 3x (720p)", fit = "Scale: fit 4:3", full = "Scale: full screen", blend = "Scale: soft blend", crt = "Scale: CRT blend", trinitron = "Scale: CRT Trinitron" }
+local filt = "off"
+local MODE_LABEL = { sharp = "Scale: sharp", native = "Scale: native 256x256", gpu2 = "Scale: GPU 2x (540p)", gpu3 = "Scale: GPU 3x (720p)", fit = "Scale: fit 4:3", full = "Scale: full screen" }
+local FILT_LABEL = { off = "Filter: off", blend = "Filter: soft blend", crt = "Filter: CRT blend", trinitron = "Filter: CRT Trinitron" }
 function mode_label() return MODE_LABEL[mode] end
+function filter_label() return FILT_LABEL[filt] end
 
--- the menu is 204 pixels high: centred, but it never goes below the screen (the native screen is 256 high)
-function menu_top() return math.max(4, math.min(SCREEN_H // 2 - 70, SCREEN_H - 232)) end
+-- the menu is 252 pixels high: centred, but it never goes below the screen (the native screen is 256 high)
+function menu_top() return math.max(4, math.min(SCREEN_H // 2 - 70, SCREEN_H - 256)) end
 
 -- Changes the scale mode. The GPU modes ask for a bigger screen (screen() takes effect at the next frame); a console that cannot give it keeps the mode it had.
 function set_mode(m)
   local ok = true
+  local sq = (filt == "off") and 360 or 720
   if m == "native" then ok = screen(256, 256)   -- the console puts it in the middle of a 480x270 screen: 4x at whole pixels on a 1080p TV
   elseif m == "gpu2" then ok = screen(960, 540)
   elseif m == "gpu3" then ok = screen(1280, 720)
-  elseif m == "full" then ok = screen and screen(360, 360) or false
-  elseif m == "blend" or m == "crt" or m == "trinitron" then ok = screen and screen(720, 720) or false
-  elseif screen and SCREEN_W ~= 640 and (mode == "gpu2" or mode == "gpu3" or mode == "native" or mode == "full" or mode == "blend" or mode == "crt" or mode == "trinitron") then screen(640, 360) end
+  elseif m == "full" then ok = screen and screen(sq, sq) or false
+  elseif m == "fit" and screen and screen(sq, sq) then ok = true
+  elseif screen and SCREEN_W ~= 640 and (mode == "gpu2" or mode == "gpu3" or mode == "native" or mode == "full") then screen(640, 360) end
   if not ok then return false end
   mode = m
   layout()
@@ -300,13 +304,25 @@ function set_mode(m)
 end
 
 function next_mode()
-  local order = { "sharp", "native", "gpu2", "gpu3", "fit", "full", "blend", "crt", "trinitron" }
+  local order = { "sharp", "native", "gpu2", "gpu3", "fit", "full" }
   local i = 1
   for k = 1, #order do if order[k] == mode then i = k end end
   for step = 1, #order do
     local m = order[(i + step - 1) % #order + 1]
     if set_mode(m) then return end
   end
+end
+
+function next_filter()
+  local order = { "off", "blend", "crt", "trinitron" }
+  local i = 1
+  for k = 1, #order do if order[k] == filt then i = k end end
+  filt = order[i % #order + 1]
+  if (mode == "full" or mode == "fit") and screen then
+    local sq = (filt == "off") and 360 or 720
+    screen(sq, sq)
+  end
+  layout()
 end
 
 function _init()
@@ -362,13 +378,14 @@ function _update()
     end
   elseif state == "menu" then
     if nav_up() then menusel = math.max(1, menusel - 1) end
-    if nav_down() then menusel = math.min(8, menusel + 1) end
+    if nav_down() then menusel = math.min(9, menusel + 1) end
     if nav_ok() then
       if menusel == 1 then state = "run"
       elseif menusel == 2 then save_sram(); nes_reset(); frames = 0; lg.last = nil; lg.t0 = nil; state = "run"
       elseif menusel == 3 then show_fps = not show_fps
       elseif menusel == 4 then next_mode()
-      elseif menusel == 5 then
+      elseif menusel == 5 then next_filter()
+      elseif menusel == 6 then
         if nes_region then                              -- Auto, NTSC, PAL
           save_sram()
           region_choice = region_choice == "auto" and "ntsc" or region_choice == "ntsc" and "pal" or "auto"
@@ -376,8 +393,8 @@ function _update()
           if apply_region() then frames = 0; due = 0; lg.last = nil; lg.t0 = nil; toast = "the game starts again" end
           save_region()
         else toast = "update the kernel" end
-      elseif menusel == 6 then kb_player = not kb_player; pad_layout()
-      elseif menusel == 7 then log_on = not log_on; log("nes log " .. (log_on and "on" or "off"))
+      elseif menusel == 7 then kb_player = not kb_player; pad_layout()
+      elseif menusel == 8 then log_on = not log_on; log("nes log " .. (log_on and "on" or "off"))
       elseif launched then save_sram(); quit() else save_sram(); state = "browse"; list_roms() end
     end
     if btnp("b") or kedge(0x29) or kedge(0x12) then state = "run"; holdmenu = 0 end
@@ -444,8 +461,7 @@ function _draw()
     if state == "run" then win_dr = win_dr + 1 end
     if state ~= "run" then lg.last = nil; lg.t0 = nil elseif log_on then log_draw(0) end
   else
-    local filt = (mode == "blend" or mode == "crt" or mode == "trinitron") and mode or nil
-    nes_draw(scr, dw, dh, filt)
+    nes_draw(scr, dw, dh, filt ~= "off" and filt or nil)
     local t1 = time()
     if dx > 0 then                             -- the screen has two buffers: the margins are cleared every frame
       rectfill(0, 0, dx, SCREEN_H, 0)
@@ -464,15 +480,15 @@ function _draw()
   if dbg_n % 30 == 0 then dbg = nes_debug() end
   if show_fps then print(string.format("%d fps  %.1f upd/s  pic 1/%d  %d Hz", stat(2), last_ups, every, hz), 4, 4, 0x00FF00) end
   if state == "menu" then
-    rectfill(SCREEN_W // 2 - 110, menu_top(), 220, 228, 0x201014)
-    rect(SCREEN_W // 2 - 110, menu_top(), 220, 228, 0xFF6060)
+    rectfill(SCREEN_W // 2 - 110, menu_top(), 220, 252, 0x201014)
+    rect(SCREEN_W // 2 - 110, menu_top(), 220, 252, 0xFF6060)
     local items = { "Resume", "Reset", show_fps and "FPS: on" or "FPS: off",
-                    mode_label(), region_label(), kb_player and "Keyboard as player: on" or "Keyboard as player: off", log_on and "Log: on" or "Log: off", launched and "Back to the menu" or "Back to the list" }
-    for i = 1, 8 do
+                    mode_label(), filter_label(), region_label(), kb_player and "Keyboard as player: on" or "Keyboard as player: off", log_on and "Log: on" or "Log: off", launched and "Back to the menu" or "Back to the list" }
+    for i = 1, 9 do
       print(items[i], SCREEN_W // 2 - 90, menu_top() + 10 + (i - 1) * 21, i == menusel and 0xFFFFFF or 0x9090A0)
     end
     local info = nes_info()
-    print(string.format("mapper %d  %d KB", info.mapper, info.prg // 1024), SCREEN_W // 2 - 90, menu_top() + 188, 0x9090A0)
-    if toast then print(toast, SCREEN_W // 2 - 104, menu_top() + 208, 0xFFD050) end
+    print(string.format("mapper %d  %d KB", info.mapper, info.prg // 1024), SCREEN_W // 2 - 90, menu_top() + 208, 0x9090A0)
+    if toast then print(toast, SCREEN_W // 2 - 104, menu_top() + 228, 0xFFD050) end
   end
 end
