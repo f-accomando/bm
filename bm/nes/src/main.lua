@@ -141,11 +141,12 @@ local toast = nil
 -- - overloaded: under 57 updates a second, or under 50 draws a second: a picture less often, and no step back for 15 seconds;
 -- - three good windows in a row (58.8 updates and 55 draws a second or more), and the step back is allowed only when the cost measured now leaves room.
 local every, win_n, win_t, win_last, cooldown, good = 1, 0, 0, nil, 0, 0
-local win_dr, win_u, win_d = 0, 0, 0
+local win_dr, win_u, win_d, win_u_ticks = 0, 0, 0, 0
 local last_ups = 0
 local function adapt()
   local t = time()
-  if win_last then win_t = win_t + (t - win_last); win_n = win_n + 1 end
+  if win_last then win_t = win_t + (t - win_last); win_n = win_n + win_u_ticks end
+  win_u_ticks = 0
   win_last = t
   if cooldown > 0 then cooldown = cooldown - 1 end
   if win_n >= 90 then
@@ -240,7 +241,7 @@ local function open_rom(d)
   state = "run"
   frames = 0
   dbg = nil
-  win_n, win_t, win_last, win_dr, win_u, win_d = 0, 0, nil, 0, 0, 0
+  win_n, win_t, win_last, win_dr, win_u, win_d, win_u_ticks = 0, 0, nil, 0, 0, 0, 0
   lg.last = nil; lg.t0 = nil
 end
 
@@ -299,7 +300,7 @@ function set_mode(m)
   elseif m == "gpu3" then ok = screen(1280, 720)
   elseif m == "full" then ok = screen and screen(sq, sq) or false
   elseif m == "fit" and screen and screen(sq, sq) then ok = true
-  elseif screen and SCREEN_W ~= 640 and (mode == "gpu2" or mode == "gpu3" or mode == "native" or mode == "full") then screen(640, 360) end
+  elseif screen and SCREEN_W ~= 640 and (mode == "gpu2" or mode == "gpu3" or mode == "native" or mode == "full") then if not screen(640, 360) then screen(360, 360) end end
   if not ok then return false end
   mode = m
   layout()
@@ -334,9 +335,9 @@ function _init()
   if devkit_chord then devkit_chord(false) end
   layout()
   local is_rgb30 = false
-  if START_MODE == "native" and screen and screen(360, 360) then
-    is_rgb30 = true
-    set_mode("full")
+  if screen and screen(360, 360) then is_rgb30 = true end
+  if START_MODE == "native" then
+    if not set_mode("native") then set_mode("full") end
   elseif START_MODE ~= mode then
     set_mode(START_MODE)
   end
@@ -369,7 +370,7 @@ function _update()
     local esc_edge = kedge(0x29)
     if btn("l2") and btn("r2") then holdmenu = holdmenu + 1 else holdmenu = 0 end
     if holdmenu > 30 or esc_edge then state = "menu"; menusel = 1; holdmenu = 0; toast = nil; save_sram(); kscan(); return end
-    adapt()
+    win_u_ticks = win_u_ticks + 1
     due = due + hz                                      -- 60 updates a second: NTSC runs a frame in each, PAL in five of six
     if due >= 60 then
       due = due - 60
@@ -453,6 +454,7 @@ function _draw()
     return
   end
   if SCREEN_W ~= last_sw or SCREEN_H ~= last_sh then layout() end   -- screen() took effect
+  if state == "run" then adapt() end
   local t0 = time()
   if gpu_pic then
     if pic_new then                            -- the sheet is made again only for a new picture (the GPU keeps its texture)
@@ -469,7 +471,11 @@ function _draw()
     if state == "run" then win_dr = win_dr + 1 end
     if state ~= "run" then lg.last = nil; lg.t0 = nil elseif log_on then log_draw(0) end
   else
-    if pic_new or scr_dirty then
+    local direct = false
+    if filt == "off" and dw == SW and dh == SH then          -- 1x: the picture goes straight into the page (no surface, no blit); nil while the 2D goes to the GPU
+      direct = nes_draw(nil, dx, dy) ~= nil
+    end
+    if not direct and (pic_new or scr_dirty) then
       nes_draw(scr, dw, dh, filt ~= "off" and filt or nil)
       pic_new = false
       scr_dirty = false
@@ -483,7 +489,7 @@ function _draw()
       rectfill(0, 0, SCREEN_W, dy, 0)
       rectfill(0, dy + dh, SCREEN_W, SCREEN_H - dy - dh, 0)
     end
-    scr:draw(dx, dy)
+    if not direct then scr:draw(dx, dy) end
     draw_ms = { (t1 - t0) * 1000, (time() - t1) * 1000 }
     if state == "run" then win_dr = win_dr + 1; win_d = win_d + draw_ms[1] + draw_ms[2] end
     if state ~= "run" then lg.last = nil; lg.t0 = nil elseif log_on then log_draw(draw_ms[1] + draw_ms[2]) end

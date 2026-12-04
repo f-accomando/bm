@@ -45,8 +45,8 @@ COMMON  := $(ARCH) --specs=picolibc.specs $(SYSINC) -std=c11 -O2 -Wall -Wextra -
 CFLAGS   = $(COMMON) -D_DEFAULT_SOURCE -Icore/third_party/lua \
            -Icore/third_party/mbedtls/include -Icore/third_party/lwip/src/include -Icore/src/net \
            -DMBEDTLS_CONFIG_FILE='"bm_mbedtls.h"' $(WARN)
-# PI_O3_FILES: same knob as the Pi build (see Makefile); default empty, nothing changes.
-PI_O3_FILES ?=
+# PI_O3_FILES: same knob as the Pi build (see Makefile); hot emulator and 16-bit gfx paths use -O3.
+PI_O3_FILES ?= core/src/bm/nes.c core/src/bm/snes_ppu.c core/src/bm/snes_dsp.c core/src/bm/snes_bus.c core/src/bm/snes_gsu.c core/src/bm/api_snes.c core/src/bm/gfx16.c
 ifneq ($(strip $(PI_O3_FILES)),)
 $(patsubst %,$(BUILD)/k/%.o,$(PI_O3_FILES)): CFLAGS += -O3
 endif

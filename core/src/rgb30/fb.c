@@ -134,9 +134,12 @@ int fb_flip(framebuffer_t *fb)
     if (fb->buffers < 2)
         return 0;
     uint32_t drawn = (uint32_t)(fb->base - fb->mem) / (fb->size / fb->buffers);
+    if (fb->buffers >= 3)
+        fb->vsync = plat_display_wait_vsync();
     plat_display_show((uintptr_t)page_addr(fb, drawn));
     fb->shown = drawn;
-    fb->vsync = plat_display_wait_vsync();
+    if (fb->buffers < 3)
+        fb->vsync = plat_display_wait_vsync();
     fb->base = page_addr(fb, (drawn + 1) % fb->buffers);
     return fb->vsync;
 }

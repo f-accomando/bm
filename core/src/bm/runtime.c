@@ -2056,7 +2056,7 @@ static const uint16_t screen_modes[][2] = {
  * page 720x405, in the middle of the panel with black bars above and below
  * (the display centres it). The order is fixed: Overbit indexes the list.
  * bmhost --square plays the same on the PC. */
-static const uint16_t square_modes[][2] = { { 360, 360 }, { 720, 720 }, { 720, 405 } };
+static const uint16_t square_modes[][2] = { { 360, 360 }, { 720, 720 }, { 720, 405 }, { 256, 256 } };
 #define SQUARE_MODES (int)(sizeof square_modes / sizeof square_modes[0])
 #ifdef BM_RGB30
 static int square_panel = 1;
@@ -4625,6 +4625,8 @@ static int run_frames(framebuffer_t *fb, lua_State *L, const char *title,
                     lag = 0;
                 }
                 lag = lag > (uint32_t)ups * FRAME_US ? lag - (uint32_t)ups * FRAME_US : 0;
+                if (ups == 1 && lag < 256)
+                    lag = 0;
             } else {
                 lag = 0;
             }

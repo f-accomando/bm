@@ -168,7 +168,7 @@ local snap                                         -- the test build's kept line
 local MAX_EVERY = 6        -- the coarsest picture rate: 1/6 (10 pictures a second). Doom on the Pi Zero W (Super FX drawing the 3D view) is over budget at 1/4: PPU 8.8 ms and the draw 3.2 ms a picture
 local is_rgb30 = false
 local every, win_n, win_t, win_last, cooldown, good = 3, 0, 0, nil, 0, 0
-local win_dr, win_u, win_d, stepped = 0, 0, 0, false     -- draws, update ms and draw ms in the window; the last move was a step to a finer level
+local win_dr, win_u, win_d, win_u_ticks, stepped = 0, 0, 0, 0, false     -- draws, update ms, draw ms and update ticks in the window; the last move was a step to a finer level
 local dbg, dbg_n = nil, 0                    -- the last debug table and a counter of draws
 local ppu_hi = 0                             -- the PPU time of a drawn frame (us), the highest of the last minute or so: it falls 1% a sample (two a second)
 -- The ms of a frame at 1 picture in `k` frames, from the times the machine measured: the CPU and the sound of each frame, and the PPU and the draw
@@ -187,7 +187,8 @@ end
 local MINI, last_ups, last_dps = false, 0, 0              -- a test build with a one-line speed readout
 local function adapt()
   local t = time()
-  if win_last then win_t = win_t + (t - win_last); win_n = win_n + 1 end
+  if win_last then win_t = win_t + (t - win_last); win_n = win_n + win_u_ticks end
+  win_u_ticks = 0
   win_last = t
   if cooldown > 0 then cooldown = cooldown - 1 end
   if win_n >= 90 then
@@ -197,14 +198,14 @@ local function adapt()
     last_ups, last_dps = ups, dps
     if ups < 57 or dps < 50 then
       good = 0
-      if every < MAX_EVERY then every = every + 1; cooldown = is_rgb30 and 120 or (stepped and 3600 or 900) end
+      if every < MAX_EVERY then every = every + 1; cooldown = stepped and 3600 or 900 end
       stepped = false
     elseif ups >= 58.8 and dps >= 55 then
       good = good + 1
       stepped = false                                  -- the last step held for a window: it was not the cause
       local room = frame_ms(every - 1)                  -- the cost of the finer level, predicted; the old rule (the cost now) when there are no times
-      local need = is_rgb30 and 1 or 3
-      local limit = is_rgb30 and 15.5 or (every == 2 and 14 or 13)
+      local need = 3
+      local limit = every == 2 and 14 or 13
       if good >= need and every > 1 and cooldown == 0 and (room and room < limit or not room and cost < (every == 2 and 11 or 13)) then every = every - 1; good = 0; stepped = true
       elseif good >= need then good = need end
     else
@@ -299,7 +300,7 @@ local function open_rom(d)
   log("snes rom " .. rom_name)
   state = "run"
   frames = 0
-  win_n, win_t, win_last, win_dr, win_u, win_d = 0, 0, nil, 0, 0, 0
+  win_n, win_t, win_last, win_dr, win_u, win_d, win_u_ticks = 0, 0, nil, 0, 0, 0, 0
 end
 
 local dx, dy, dw, dh = 0, 0, SW, SH            -- where and how big the picture is on the screen
@@ -431,8 +432,9 @@ function _init()
   if screen and screen(360, 360) then
     is_rgb30 = true
     every = 1
-    if START_MODE == "native" then set_mode("full")
-    elseif START_MODE ~= mode then set_mode(START_MODE) end
+  end
+  if START_MODE == "native" then
+    if not set_mode("native") then set_mode("full") end
   elseif START_MODE ~= mode then
     set_mode(START_MODE)
   end
@@ -476,7 +478,7 @@ function _update()
     local bench = AUTO and frames >= 600 and frames < 3200      -- the test build: every frame in this range is drawn, and the time of the parts is summed: the same frames in every run
     if not (AUTO and frames >= 3200) then                                -- the test build stops at frame 3200: the same picture in every run, to compare two kernels
       local tf = time()
-      if not AUTO then adapt() end
+      if not AUTO then win_u_ticks = win_u_ticks + 1 end
       local render = bench or pic_due(frames, AUTO and 4 or every)
       snes_frame(readpad(1), readpad(2), render)      -- a picture every `every` frames (pic.lua); the test build: every fourth
       local u = (time() - tf) * 1000
@@ -559,6 +561,7 @@ function _draw()
     return
   end
   if SCREEN_W ~= last_sw or SCREEN_H ~= last_sh then layout(cur_lines) end   -- screen() took effect
+  if state == "run" and not AUTO then adapt() end
   if gpu_pic then
     local lines = cur_lines
     if pic_new then                            -- the sheet is made again only for a new picture (the GPU keeps its texture)

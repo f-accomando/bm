@@ -523,9 +523,7 @@ int plat_display_wait_vsync(void)
 {
     if (!d.up)
         return 0;
-    int ok = poll_bits(VOP + 0x000, d.ext ? 1u << 0 : 1u << 1, 0, 40000) == 0;
-    hotplug();
-    return ok;
+    return poll_bits(VOP + 0x000, d.ext ? 1u << 0 : 1u << 1, 0, 40000) == 0;
 }
 
 int plat_display_problem(void)

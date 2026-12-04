@@ -240,27 +240,31 @@ int snes_blit_target(lua_State *L, const uint16_t *src, int lines, const char *w
     return 1;
 }
 
+int snes_blit_direct(lua_State *L, const uint16_t *src, int lines)
+{
+    /* snes_draw / nes_draw(nil, x, y): the picture straight into the page at (x, y), clipped; no surface and no blit. nil while the 2D goes to the GPU. */
+    int w, h, stride;
+    uint16_t *dst = screen_cpu_pixels(&w, &h, &stride);
+    if (!dst) {
+        lua_pushnil(L);
+        return 1;
+    }
+    const int x = (int)luaL_optinteger(L, 2, 0), y = (int)luaL_optinteger(L, 3, 0);
+    const int x0 = x < 0 ? 0 : x, x1 = x + SNES_W > w ? w : x + SNES_W;
+    const int y0 = y < 0 ? 0 : y, y1 = y + lines > h ? h : y + lines;
+    if (x1 > x0)
+        for (int yy = y0; yy < y1; yy++)
+            memcpy(dst + (size_t)yy * (size_t)stride + x0, src + (size_t)(yy - y) * SNES_W + (x0 - x), (size_t)(x1 - x0) * sizeof(uint16_t));
+    lua_pushinteger(L, lines);
+    return 1;
+}
+
 int l_snes_draw(lua_State *L)
 {
     int lines;
     const uint16_t *src = snes_picture(&lines);
-    if (lua_isnoneornil(L, 1)) {
-        /* snes_draw(nil, x, y): the picture straight into the page at (x, y), clipped; no surface and no blit. nil while the 2D goes to the GPU. */
-        int w, h, stride;
-        uint16_t *dst = screen_cpu_pixels(&w, &h, &stride);
-        if (!dst) {
-            lua_pushnil(L);
-            return 1;
-        }
-        const int x = (int)luaL_optinteger(L, 2, 0), y = (int)luaL_optinteger(L, 3, 0);
-        const int x0 = x < 0 ? 0 : x, x1 = x + SNES_W > w ? w : x + SNES_W;
-        const int y0 = y < 0 ? 0 : y, y1 = y + lines > h ? h : y + lines;
-        if (x1 > x0)
-            for (int yy = y0; yy < y1; yy++)
-                memcpy(dst + (size_t)yy * (size_t)stride + x0, src + (size_t)(yy - y) * SNES_W + (x0 - x), (size_t)(x1 - x0) * sizeof(uint16_t));
-        lua_pushinteger(L, lines);
-        return 1;
-    }
+    if (lua_isnoneornil(L, 1))
+        return snes_blit_direct(L, src, lines);
     return snes_blit_target(L, src, lines, "snes_draw");
 }
 

@@ -68,7 +68,10 @@ int l_nes_frame(lua_State *L)
 
 int l_nes_draw(lua_State *L)
 {
-    return snes_blit_target(L, nes_picture(), NES_H_PIX, "nes_draw");
+    const uint16_t *src = nes_picture();
+    if (lua_isnoneornil(L, 1))
+        return snes_blit_direct(L, src, NES_H_PIX);
+    return snes_blit_target(L, src, NES_H_PIX, "nes_draw");
 }
 
 int l_nes_to_sheet(lua_State *L)

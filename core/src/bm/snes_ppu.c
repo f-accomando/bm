@@ -107,6 +107,25 @@ static inline uint32_t nz_mask(uint32_t v)
     __asm__("uadd8 %0, %1, %2\n\tsel %0, %2, %3" : "=&r"(r) : "r"(v), "r"(0xFFFFFFFFu), "r"(0u) : "cc");
     return r;
 }
+#elif defined(__aarch64__)
+#include <arm_neon.h>
+static inline uint32_t lane_uqadd(uint32_t a, uint32_t b)
+{
+    return vget_lane_u32(vreinterpret_u32_u8(vqadd_u8(vreinterpret_u8_u32(vdup_n_u32(a)), vreinterpret_u8_u32(vdup_n_u32(b)))), 0);
+}
+static inline uint32_t lane_uqsub(uint32_t a, uint32_t b)
+{
+    return vget_lane_u32(vreinterpret_u32_u8(vqsub_u8(vreinterpret_u8_u32(vdup_n_u32(a)), vreinterpret_u8_u32(vdup_n_u32(b)))), 0);
+}
+static inline uint32_t lane_uhadd(uint32_t a, uint32_t b)
+{
+    return vget_lane_u32(vreinterpret_u32_u8(vhadd_u8(vreinterpret_u8_u32(vdup_n_u32(a)), vreinterpret_u8_u32(vdup_n_u32(b)))), 0);
+}
+static inline uint32_t nz_mask(uint32_t v)
+{
+    const uint8x8_t u = vreinterpret_u8_u32(vdup_n_u32(v));
+    return vget_lane_u32(vreinterpret_u32_u8(vtst_u8(u, u)), 0);
+}
 #else
 static inline uint32_t lane_uqadd(uint32_t a, uint32_t b)
 {

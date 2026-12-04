@@ -594,7 +594,71 @@ static void fc_event(void)
 
 static void apu_run(int n)
 {
-    while (n-- > 0) {
+    while (n > 0) {
+        int dt = n;
+        int d = fc_next - fc_cnt;
+        if (d < 1) d = 1;
+        if (d < dt) dt = d;
+        const int tri_on = tri_lin && tri_len && tri_period >= 2;
+        if (tri_on) {
+            d = tri_timer >= 0 ? tri_timer + 1 : 1;
+            if (d < dt) dt = d;
+        }
+        const int nz_on = nz_en && nz_len;
+        if (nz_on) {
+            d = nz_timer > 0 ? nz_timer : 1;
+            if (d < dt) dt = d;
+        }
+        d = dmc.timer > 0 ? dmc.timer : 1;
+        if (d < dt) dt = d;
+        int pu_on[2];
+        for (int i = 0; i < 2; i++) {
+            pu_on[i] = pu[i].en && pu[i].len && pu[i].period >= 8;
+            if (pu_on[i]) {
+                const int k = pu[i].timer >= 0 ? pu[i].timer + 1 : 1;
+                d = 2 * k - (apu_odd ^ 1);
+                if (d < dt) dt = d;
+            }
+        }
+        d = frac >= snd_hz ? 1 : (snd_hz - frac + 47999) / 48000;
+        if (d < dt) dt = d;
+
+        const int skip = dt - 1;
+        if (skip > 0) {
+            acc_sum += cur_mix * skip;
+            acc_n += skip;
+            frac += 48000 * skip;
+            fc_cnt += skip;
+            if (tri_on || tri_timer >= skip) tri_timer -= skip;
+            else {
+                const int rem = skip - (tri_timer >= 0 ? tri_timer + 1 : 1);
+                tri_timer = tri_period - (rem % (tri_period + 1));
+            }
+            nz_timer -= skip;
+            if (!nz_on) {
+                while (nz_timer <= 0) {
+                    nz_timer += nz_period;
+                    const unsigned fb2 = (nz_lfsr & 1) ^ ((nz_lfsr >> (nz_mode ? 6 : 1)) & 1);
+                    nz_lfsr = (uint16_t)((nz_lfsr >> 1) | (fb2 << 14));
+                }
+            }
+            dmc.timer -= skip;
+            const int skip_odd = (skip + (apu_odd ^ 1)) >> 1;
+            apu_odd ^= (skip & 1);
+            if (skip_odd > 0) {
+                for (int i = 0; i < 2; i++) {
+                    if (pu_on[i] || pu[i].timer >= skip_odd) pu[i].timer -= skip_odd;
+                    else {
+                        const int first = pu[i].timer >= 0 ? pu[i].timer + 1 : 1;
+                        const int rem = skip_odd - first;
+                        const int per = pu[i].period + 1;
+                        pu[i].timer = pu[i].period - (rem % per);
+                        pu[i].seq = (uint8_t)((pu[i].seq + 1 + rem / per) & 7);
+                    }
+                }
+            }
+        }
+
         int dirty = 0;
         if (++fc_cnt >= fc_next) fc_event();
         if (--tri_timer < 0) {
@@ -638,6 +702,7 @@ static void apu_run(int n)
             hp_prev_in = x; hp_prev_out = y;
             ring_push(y);
         }
+        n -= dt;
     }
 }
 

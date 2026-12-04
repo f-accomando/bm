@@ -205,7 +205,7 @@ void g16_target_blit(g16_t *g, const g16_target_t *t, int dx, int dy,
     if (y1 > g->cy1) y1 = g->cy1;
     if (x0 >= x1 || y0 >= y1) return;
 
-    const int fast_normal = (g->blend_mode == G16_BLEND_NORMAL && g->global_alpha == 255 && g->palt_mask == 0x0001 && g->color_key < 0);
+    const int fast_normal = (g->blend_mode == G16_BLEND_NORMAL && g->global_alpha == 255 && (g->palt_mask == 0x0001 || g->palt_mask == 0) && g->color_key < 0);
 
     if (dw == sw && dh == sh) {
         for (int y = y0; y < y1; y++) {
@@ -217,7 +217,7 @@ void g16_target_blit(g16_t *g, const g16_target_t *t, int dx, int dy,
 
             if (!flip_x) {
                 int col_start = sx + (x0 - dx);
-                if (fast_normal && !alpha_row && g->palt_mask == 0) {
+                if (fast_normal && !alpha_row) {
                     memcpy(dst_row + x0, src_row + col_start, (size_t)(x1 - x0) * 2);
                 } else {
                     for (int x = x0; x < x1; x++) {

@@ -12,6 +12,9 @@
  */
 #include "battery.h"
 #include "plat.h"
+#ifdef PLAT_RK3566
+#include "rk_pmic.h"
+#endif
 #include "drivers/timer.h"
 #include "kernel/ledstate.h"
 #include "kernel/config.h"
@@ -35,11 +38,16 @@ static uint32_t at_full, at_plug, next_full = FULL_US;
 static void read_all(void)
 {
     int mv, charge, ma = 0;
-    int64_t uah;
     known = plat_battery(&mv, &charge) == 0 && mv > 0;
     if (!known)
         return;
+#ifdef PLAT_RK3566
+    ma = rk817_battery_ma();
+    const int gauge = ma != INT32_MIN;
+#else
+    int64_t uah;
     const int gauge = plat_battery_gauge(&ma, &uah) == 0;
+#endif
     if (!gauge)
         ma = 0;
     const int rest = battery_rest_mv(mv, ma);

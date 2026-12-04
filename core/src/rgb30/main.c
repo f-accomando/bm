@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "a64.h"
+#include "io.h"
 #include "plat.h"
 #include "arch/mmu.h"
 #include "drivers/fb.h"
@@ -197,6 +198,23 @@ static void print_cpu(void)
             (uint32_t)(uintptr_t)_start,
             (uint32_t)((heap_end() - heap_start()) >> 20), (uint32_t)PLAT_FB_START,
             (uint32_t)a64_dtb);
+#ifdef PLAT_RK3566
+    const uintptr_t cru = 0xfdd20000u;
+    uint32_t apll_khz = 24000;
+    if (readl(cru + 0xc0) & 1) {
+        uint32_t c0 = readl(cru + 0x00), c1 = readl(cru + 0x04), c2 = readl(cru + 0x08);
+        uint64_t fb = c0 & 0xfff, post1 = (c0 >> 12) & 7, ref = c1 & 0x3f, post2 = (c1 >> 6) & 7;
+        if (ref && post1 && post2) {
+            uint64_t khz = 24000ull * fb;
+            if (!(c1 & (1u << 12)))
+                khz += 24000ull * (c2 & 0xffffff) >> 24;
+            apll_khz = (uint32_t)(khz / ref / post1 / post2);
+        } else {
+            apll_khz = 0;
+        }
+    }
+    kprintf("APLL %lu MHz\n", (uint32_t)(apll_khz / 1000));
+#endif
 }
 
 static void lua_selftest(void)
