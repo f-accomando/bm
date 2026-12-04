@@ -288,6 +288,26 @@ local FILT_LABEL = { off = "Filter: off", blend = "Filter: soft blend", crt = "F
 function mode_label() return MODE_LABEL[mode] end
 function filter_label() return FILT_LABEL[filt] end
 
+local function save_prefs()
+  doc_write("nesopt.cfg", string.format("mode=%s\nfilt=%s\nfps=%d\nkb=%d\nlog=%d\n",
+    mode, filt, show_fps and 1 or 0, kb_player and 1 or 0, log_on and 1 or 0))
+end
+
+local function load_prefs()
+  local s = doc_read("nesopt.cfg")
+  if not s then return end
+  local m, f
+  for k, v in s:gmatch("(%w+)=([%w_]+)") do
+    if k == "mode" and MODE_LABEL[v] then m = v
+    elseif k == "filt" and FILT_LABEL[v] then f = v
+    elseif k == "fps" then show_fps = (v == "1")
+    elseif k == "kb" then kb_player = (v == "1")
+    elseif k == "log" then log_on = (v == "1") end
+  end
+  if f then filt = f end
+  if m then set_mode(m) end
+end
+
 -- the menu is 252 pixels high: centred, but it never goes below the screen (the native screen is 256 high)
 function menu_top() return math.max(4, math.min(SCREEN_H // 2 - 70, SCREEN_H - 256)) end
 
@@ -341,6 +361,7 @@ function _init()
   elseif START_MODE ~= mode then
     set_mode(START_MODE)
   end
+  if not AUTOPLAY then load_prefs() end
   pad_layout()
   frameskip(4)
   if rawkeys then rawkeys(true) end
@@ -391,9 +412,9 @@ function _update()
     if nav_ok() then
       if menusel == 1 then state = "run"
       elseif menusel == 2 then save_sram(); nes_reset(); frames = 0; lg.last = nil; lg.t0 = nil; state = "run"
-      elseif menusel == 3 then show_fps = not show_fps
-      elseif menusel == 4 then next_mode()
-      elseif menusel == 5 then next_filter()
+      elseif menusel == 3 then show_fps = not show_fps; save_prefs()
+      elseif menusel == 4 then next_mode(); save_prefs()
+      elseif menusel == 5 then next_filter(); save_prefs()
       elseif menusel == 6 then
         if nes_region then                              -- Auto, NTSC, PAL
           save_sram()
@@ -402,8 +423,8 @@ function _update()
           if apply_region() then frames = 0; due = 0; lg.last = nil; lg.t0 = nil; toast = "the game starts again" end
           save_region()
         else toast = "update the kernel" end
-      elseif menusel == 7 then kb_player = not kb_player; pad_layout()
-      elseif menusel == 8 then log_on = not log_on; log("nes log " .. (log_on and "on" or "off"))
+      elseif menusel == 7 then kb_player = not kb_player; pad_layout(); save_prefs()
+      elseif menusel == 8 then log_on = not log_on; log("nes log " .. (log_on and "on" or "off")); save_prefs()
       elseif launched then save_sram(); quit() else save_sram(); state = "browse"; list_roms() end
     end
     if btnp("b") or kedge(0x29) or kedge(0x12) then state = "run"; holdmenu = 0 end
