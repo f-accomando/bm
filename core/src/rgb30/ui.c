@@ -1331,7 +1331,10 @@ static void uh_covers(uhome_t *m)
             notice_fail(romtabs_empty_hint(rp));
         } else if (cg < 0) {
             notice_fail(rp == ROM_NES ? "bm NES is not installed: get it from Market > Apps" : "bm SNES is not installed: get it from Market > Apps");
-        } else if (!uh_start_question(m, cg)) {
+        } else {
+            /* close the frozen app first (an emulator with another ROM, or any game):
+             * a ROM always starts a fresh emulator, never a resume */
+            lib_suspend_close();
             bm_set_arg(r->path, NULL);
             play_index = cg;
             run_page(play_selected);

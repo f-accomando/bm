@@ -445,7 +445,8 @@ function _init()
   if (AUTO or AUTOPLAY) and files[1] then open_rom(files[1]) end
   local a = cart_arg and cart_arg()
   local name = a and a.path and a.path:match("([^/]+)$")
-  if name and name:lower():match("%.s[fm]c$") then launched = true; open_rom({ name = name }) end
+  local low = name and name:lower()
+  if low and (low:match("%.s[fm]c$") or low:match("%.swc$") or low:match("%.fig$")) then launched = true; open_rom({ name = name }) end
   if M7TEST then
     local pick
     for _, f in ipairs(files) do
