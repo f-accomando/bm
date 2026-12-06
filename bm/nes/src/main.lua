@@ -135,6 +135,7 @@ local holdmenu, menusel = 0, 1
 local show_fps = false
 local draw_ms = { 0, 0 }
 local toast = nil
+local srm, pending_sram, sram_err = "", nil, nil
 
 -- How often a picture is made: every `every` emulated frames (1 = a picture each frame). The machine runs 60 frames a second (PAL: 50) whatever the picture
 -- costs (frameskip), so the cart makes more pictures when the console keeps up and fewer when it does not. A window of 90 updates is timed. Same rules as bm SNES:
@@ -167,7 +168,6 @@ local function adapt()
     win_n, win_t, win_dr, win_u, win_d = 0, 0, 0, 0, 0
   end
 end
-local srm = ""
 local mode = "sharp"
 local START_MODE = "native"                      -- the default scale
 
@@ -216,7 +216,21 @@ end
 
 local function save_sram()
   local s = nes_sram()
-  if s and srm ~= "" then doc_write(srm, s) end
+  if srm == "" then pending_sram = nil; return true end
+  if s then pending_sram = s end
+  if not pending_sram then return true end
+  local ok, why = doc_write(srm, pending_sram)
+  if ok then
+    local rec = sram_err ~= nil
+    pending_sram, sram_err = nil, nil
+    if rec then toast = nil; log("nes save " .. srm .. ": ok") end
+    return true
+  end
+  local r = tostring(why or "write failed")
+  log("nes save " .. srm .. ": " .. r)
+  sram_err = "Save failed: " .. r
+  toast = sram_err:sub(1, 26)
+  return false
 end
 
 local function open_rom(d)
@@ -232,6 +246,7 @@ local function open_rom(d)
   local info = nes_info()
   local base = d.name:gsub("%.[^.]*$", ""):gsub("[^%w_%-]", ""):sub(1, 8)
   if base == "" then base = "rom" end
+  pending_sram, sram_err = nil, nil
   srm = info.sram > 0 and (base .. ".nsv") or ""
   if srm ~= "" then
     local s = doc_read(srm)
@@ -417,15 +432,15 @@ function _update()
       elseif menusel == 5 then next_filter(); save_prefs()
       elseif menusel == 6 then
         if nes_region then                              -- Auto, NTSC, PAL
-          save_sram()
-          region_choice = region_choice == "auto" and "ntsc" or region_choice == "ntsc" and "pal" or "auto"
           toast = nil
-          if apply_region() then frames = 0; due = 0; lg.last = nil; lg.t0 = nil; toast = "the game starts again" end
+          local ok_sram = save_sram()
+          region_choice = region_choice == "auto" and "ntsc" or region_choice == "ntsc" and "pal" or "auto"
+          if apply_region() then frames = 0; due = 0; lg.last = nil; lg.t0 = nil; if ok_sram then toast = "the game starts again" end end
           save_region()
         else toast = "update the kernel" end
       elseif menusel == 7 then kb_player = not kb_player; pad_layout(); save_prefs()
       elseif menusel == 8 then log_on = not log_on; log("nes log " .. (log_on and "on" or "off")); save_prefs()
-      elseif launched then save_sram(); quit() else save_sram(); state = "browse"; list_roms() end
+      elseif launched then save_sram(); quit() else save_sram(); state = "browse"; list_roms(); if sram_err and not msg then msg = sram_err end end
     end
     if btnp("b") or kedge(0x29) or kedge(0x12) then state = "run"; holdmenu = 0 end
   end

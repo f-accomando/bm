@@ -497,6 +497,7 @@ int l_delsave(lua_State *L);
 int l_doc_list(lua_State *L);
 uint16_t *target_pixels(lua_State *L, int idx, int *w, int *h);
 int snes_blit_direct(lua_State *L, const uint16_t *src, int lines);
+void snes_blit_scale_ex(const uint16_t *src, int lines, uint16_t *dst, int w, int dw, int dh, int mode, int max_bands);
 int snes_blit_target(lua_State *L, const uint16_t *src, int lines, const char *who);
 int snes_blit_sheet(lua_State *L, const uint16_t *src, int lines, const char *who);
 int l_snes_load(lua_State *L);

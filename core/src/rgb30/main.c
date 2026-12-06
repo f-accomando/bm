@@ -52,6 +52,10 @@
 #include "kernel/sdlog.h"
 #include "bm/runtime.h"
 #include "bm/r3d.h"
+#include "bm/snes.h"
+#ifdef PLAT_VIRT
+#include "bm/rt_internal.h"
+#endif
 #include "kernel/offload.h"
 #include "kernel/jobs.h"
 #include "audio/audio.h"
@@ -158,6 +162,63 @@ static void smp_selftest_raster(void)
     free(px[0]);
     free(px[1]);
 }
+
+static void smp_selftest_snes_blit(void)
+{
+    uint16_t *src = calloc(240 * 256, sizeof(uint16_t));
+    uint16_t *ref = calloc(720 * 720, sizeof(uint16_t));
+    uint16_t *par = calloc(720 * 720, sizeof(uint16_t));
+    if (!src || !ref || !par) {
+        free(src);
+        free(ref);
+        free(par);
+        kprintf("smp: snes blit bands FAIL (oom)\n");
+        return;
+    }
+    uint32_t seed = 0x12345678u;
+    for (int i = 0; i < 240 * 256; i++) {
+        seed = seed * 1664525u + 1013904223u;
+        src[i] = (uint16_t)(seed >> 16);
+    }
+    static const int lines_list[] = { 224, 239, 240 };
+    static const struct { int w, dw, dh; } sizes[] = {
+        { 360, 360, 360 },
+        { 720, 720, 630 },
+        { 720, 720, 720 },
+        { 720, 719, 719 },
+    };
+    int ok = 1;
+    int fail_mode = 0, fail_lines = 0, fail_w = 0, fail_dw = 0, fail_dh = 0;
+    for (int mode = 0; mode < 4 && ok; mode++) {
+        for (size_t li = 0; li < sizeof(lines_list) / sizeof(lines_list[0]) && ok; li++) {
+            const int lines = lines_list[li];
+            for (size_t si = 0; si < sizeof(sizes) / sizeof(sizes[0]) && ok; si++) {
+                const int w = sizes[si].w, dw = sizes[si].dw, dh = sizes[si].dh;
+                const size_t bytes = (size_t)dh * (size_t)w * 2;
+                memset(ref, 0, bytes);
+                memset(par, 0, bytes);
+                snes_blit_scale_ex(src, lines, ref, w, dw, dh, mode, 1);
+                snes_blit_scale_ex(src, lines, par, w, dw, dh, mode, 4);
+                if (memcmp(ref, par, bytes) != 0) {
+                    ok = 0;
+                    fail_mode = mode;
+                    fail_lines = lines;
+                    fail_w = w;
+                    fail_dw = dw;
+                    fail_dh = dh;
+                }
+            }
+        }
+    }
+    free(src);
+    free(ref);
+    free(par);
+    if (ok)
+        kprintf("smp: snes blit bands ok\n");
+    else
+        kprintf("smp: snes blit bands FAIL (mode=%d lines=%d w=%d dw=%d dh=%d)\n",
+                fail_mode, fail_lines, fail_w, fail_dw, fail_dh);
+}
 #endif
 #endif
 
@@ -167,7 +228,7 @@ static void smp_boot(void)
     const int cores = 4;
 #else
     const char *c = config_get("cores");
-    const int cores = c && c[0] >= '2' && c[0] <= '4' && !c[1] ? c[0] - '0' : 1;
+    const int cores = c && c[0] >= '1' && c[0] <= '4' && !c[1] ? c[0] - '0' : 4;
 #endif
     if (cores < 2)
         return;
@@ -176,10 +237,12 @@ static void smp_boot(void)
         r3d_bands_set(offload_workers, offload_par, !(rb && rb[0] == '0'));    /* V1: the ARM raster by bands */
         const char *mp = config_get("mali_par");
         mali_par_set(offload_workers, (mp && mp[0] == '0') ? NULL : offload_par);    /* the Mali draw build on the cores */
+        snes_ppu_par_set(offload_workers, offload_par, 1);
         jobs_selftest();
 #ifdef PLAT_VIRT
         smp_selftest_offload();
         smp_selftest_raster();
+        smp_selftest_snes_blit();
         smp_selftest_faults();              /* QEMU only: it loses two cores on purpose */
 #endif
     }

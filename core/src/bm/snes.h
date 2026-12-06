@@ -100,6 +100,7 @@ void snes_set_clock(uint32_t (*now_us)(void));
 /* the ARM's counters (NULL: none): read gives instructions, one event, cycles; event(k) picks the event (0 instruction cache misses, 1 data cache misses, 2
  * branches mispredicted; the timed frames take them in turn) and restarts the counters. The timed frames count them for the CPU, the sound and the PPU. */
 void snes_set_meter(void (*read)(uint32_t out[3]), void (*event)(int k));
+void snes_ppu_par_set(int (*workers)(void), int (*par)(void (*fn)(void *), void *const *, unsigned), int on);
 
 /* the sound: the machine makes 32 kHz stereo; this is what the output calls (it takes samples from the ring and
  * resamples them to AUDIO_RATE). Safe to call from the output's interrupt. */

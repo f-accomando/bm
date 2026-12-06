@@ -22,6 +22,7 @@
 #include "rt_internal.h"
 #include "audio/audio.h"
 #include "drivers/timer.h"
+#include "kernel/offload.h"
 #include "snes.h"
 
 #include <stdio.h>
@@ -99,10 +100,44 @@ static inline uint16_t rgb565_dim62(uint16_t a)
     return rgb565_mix50(h, rgb565_mix50(a, h));     /* 62.5% */
 }
 
-/* Pre-blends source pixels with horizontal and vertical neighbors in RGB565. */
-static void snes_hv_blend(const uint16_t *src, uint16_t *dst, int lines, int strong)
+#define BLIT_BANDS 4
+
+static inline void blit_band_y(int total, int nb, int i, int *y0, int *y1)
 {
-    for (int y = 0; y < lines; y++) {
+    *y0 = (i == 0) ? 0 : ((total * i / nb) & ~1);
+    *y1 = (i + 1 == nb) ? total : ((total * (i + 1) / nb) & ~1);
+}
+
+typedef struct __attribute__((aligned(64))) {
+    const uint16_t *src;
+    uint16_t *dst;
+    int lines, strong, y0, y1;
+} hv_band_t;
+
+typedef struct __attribute__((aligned(64))) {
+    const uint16_t *bsrc;
+    uint16_t *dst;
+    const uint16_t *x0, *x1;
+    const uint8_t *xmix;
+    int lines, w, dw, dh, mode, y0, y1;
+} filt_band_t;
+
+typedef struct __attribute__((aligned(64))) {
+    const uint16_t *src;
+    uint16_t *dst;
+    const uint16_t *xmap;
+    int lines, w, dw, dh, y0, y1;
+} nn_band_t;
+
+/* Pre-blends source pixels with horizontal and vertical neighbors in RGB565 for one band. */
+static void snes_hv_blend_band(void *p)
+{
+    const hv_band_t *j = (const hv_band_t *)p;
+    const uint16_t *src = j->src;
+    uint16_t *dst = j->dst;
+    const int lines = j->lines > 240 ? 240 : j->lines;
+    const int strong = j->strong;
+    for (int y = j->y0; y < j->y1; y++) {
         const uint16_t *ru = src + (size_t)(y > 0 ? y - 1 : 0) * SNES_W;
         const uint16_t *rc = src + (size_t)y * SNES_W;
         const uint16_t *rd = src + (size_t)(y + 1 < lines ? y + 1 : lines - 1) * SNES_W;
@@ -118,37 +153,18 @@ static void snes_hv_blend(const uint16_t *src, uint16_t *dst, int lines, int str
     }
 }
 
-static void snes_blit_filtered(const uint16_t *src, int lines, uint16_t *dst, int w, int dw, int dh, int mode)
+static void snes_blit_filtered_band(void *p)
 {
-    static uint16_t bsrc[240 * SNES_W];
-    static uint16_t x0[1280], x1[1280];
-    static uint8_t xmix[1280];
-    if (lines > 240)
-        lines = 240;
+    const filt_band_t *j = (const filt_band_t *)p;
     static const uint16_t grille_mask[3] = { 0xF800u, 0x07E0u, 0x001Fu };
-    snes_hv_blend(src, bsrc, lines, mode >= 2);
-    const int xden = dw > 1 ? dw - 1 : 1;
-    for (int x = 0; x < dw; x++) {
-        const int pos = (x * (SNES_W - 1) * 256) / xden;
-        const int ix = pos >> 8;
-        const int frac = pos & 255;
-        if (frac < 96 || ix + 1 >= SNES_W) {
-            x0[x] = (uint16_t)ix;
-            x1[x] = (uint16_t)ix;
-            xmix[x] = 0;
-        } else if (frac > 160) {
-            x0[x] = (uint16_t)(ix + 1);
-            x1[x] = (uint16_t)(ix + 1);
-            xmix[x] = 0;
-        } else {
-            x0[x] = (uint16_t)ix;
-            x1[x] = (uint16_t)(ix + 1);
-            xmix[x] = 1;
-        }
-    }
+    const uint16_t *bsrc = j->bsrc;
+    uint16_t *dst = j->dst;
+    const uint16_t *x0 = j->x0, *x1 = j->x1;
+    const uint8_t *xmix = j->xmix;
+    const int lines = j->lines, w = j->w, dw = j->dw, dh = j->dh, mode = j->mode;
     const int yden = dh > 1 ? dh - 1 : 1;
     int prev = -1;
-    for (int y = 0; y < dh; y++) {
+    for (int y = j->y0; y < j->y1; y++) {
         uint16_t *row = dst + (size_t)y * (size_t)w;
         int sy0, sy1 = -1;
         if (mode == 1) {
@@ -199,6 +215,128 @@ static void snes_blit_filtered(const uint16_t *src, int lines, uint16_t *dst, in
     }
 }
 
+static void snes_blit_nn_band(void *p)
+{
+    const nn_band_t *j = (const nn_band_t *)p;
+    const uint16_t *src = j->src;
+    uint16_t *dst = j->dst;
+    const uint16_t *xmap = j->xmap;
+    const int lines = j->lines, w = j->w, dw = j->dw, dh = j->dh;
+    int prev = -1;
+    for (int y = j->y0; y < j->y1; y++) {
+        const int sy = y * lines / dh;
+        uint16_t *row = dst + (size_t)y * (size_t)w;
+        if (sy == prev) {
+            memcpy(row, row - w, (size_t)dw * sizeof(uint16_t));
+            continue;
+        }
+        const uint16_t *s = src + (size_t)sy * SNES_W;
+        for (int x = 0; x < dw; x++)
+            row[x] = s[xmap[x]];
+        prev = sy;
+    }
+}
+
+void snes_blit_scale_ex(const uint16_t *src, int lines, uint16_t *dst, int w, int dw, int dh, int mode, int max_bands)
+{
+    static uint16_t bsrc[240 * SNES_W];
+    static uint16_t x0[1280], x1[1280];
+    static uint8_t xmix[1280];
+    static uint16_t xmap[1280];
+    int nb = max_bands > 1 ? offload_workers() + 1 : 1;
+    if (nb > max_bands) nb = max_bands;
+    if (nb > BLIT_BANDS) nb = BLIT_BANDS;
+    if (nb < 1) nb = 1;
+
+    if (mode != 0) {
+        if (lines > 240)
+            lines = 240;
+        if (nb > 1 && dh >= 256 && lines >= 64) {
+            hv_band_t hv[BLIT_BANDS];
+            void *ptrs[BLIT_BANDS];
+            for (int i = 0; i < nb; i++) {
+                hv[i].src = src;
+                hv[i].dst = bsrc;
+                hv[i].lines = lines;
+                hv[i].strong = mode >= 2;
+                blit_band_y(lines, nb, i, &hv[i].y0, &hv[i].y1);
+                ptrs[i] = &hv[i];
+            }
+            offload_par(snes_hv_blend_band, ptrs, (unsigned)nb);
+        } else {
+            hv_band_t hv = { src, bsrc, lines, mode >= 2, 0, lines };
+            snes_hv_blend_band(&hv);
+        }
+        const int xden = dw > 1 ? dw - 1 : 1;
+        for (int x = 0; x < dw; x++) {
+            const int pos = (x * (SNES_W - 1) * 256) / xden;
+            const int ix = pos >> 8;
+            const int frac = pos & 255;
+            if (frac < 96 || ix + 1 >= SNES_W) {
+                x0[x] = (uint16_t)ix;
+                x1[x] = (uint16_t)ix;
+                xmix[x] = 0;
+            } else if (frac > 160) {
+                x0[x] = (uint16_t)(ix + 1);
+                x1[x] = (uint16_t)(ix + 1);
+                xmix[x] = 0;
+            } else {
+                x0[x] = (uint16_t)ix;
+                x1[x] = (uint16_t)(ix + 1);
+                xmix[x] = 1;
+            }
+        }
+        if (nb > 1 && dh >= 256) {
+            filt_band_t fb[BLIT_BANDS];
+            void *ptrs[BLIT_BANDS];
+            for (int i = 0; i < nb; i++) {
+                fb[i].bsrc = bsrc;
+                fb[i].dst = dst;
+                fb[i].x0 = x0;
+                fb[i].x1 = x1;
+                fb[i].xmix = xmix;
+                fb[i].lines = lines;
+                fb[i].w = w;
+                fb[i].dw = dw;
+                fb[i].dh = dh;
+                fb[i].mode = mode;
+                blit_band_y(dh, nb, i, &fb[i].y0, &fb[i].y1);
+                ptrs[i] = &fb[i];
+            }
+            offload_par(snes_blit_filtered_band, ptrs, (unsigned)nb);
+        } else {
+            filt_band_t fb = { bsrc, dst, x0, x1, xmix, lines, w, dw, dh, mode, 0, dh };
+            snes_blit_filtered_band(&fb);
+        }
+    } else if (dw == SNES_W && dh == lines) {
+        for (int y = 0; y < lines; y++)
+            memcpy(dst + (size_t)y * (size_t)w, src + (size_t)y * SNES_W, SNES_W * sizeof(uint16_t));
+    } else {
+        /* nearest neighbour to dw x dh: a table of the source column of each column, and a row that repeats is a copy */
+        for (int x = 0; x < dw; x++)
+            xmap[x] = (uint16_t)(x * SNES_W / dw);
+        if (nb > 1 && dh >= 256) {
+            nn_band_t nj[BLIT_BANDS];
+            void *ptrs[BLIT_BANDS];
+            for (int i = 0; i < nb; i++) {
+                nj[i].src = src;
+                nj[i].dst = dst;
+                nj[i].xmap = xmap;
+                nj[i].lines = lines;
+                nj[i].w = w;
+                nj[i].dw = dw;
+                nj[i].dh = dh;
+                blit_band_y(dh, nb, i, &nj[i].y0, &nj[i].y1);
+                ptrs[i] = &nj[i];
+            }
+            offload_par(snes_blit_nn_band, ptrs, (unsigned)nb);
+        } else {
+            nn_band_t nj = { src, dst, xmap, lines, w, dw, dh, 0, dh };
+            snes_blit_nn_band(&nj);
+        }
+    }
+}
+
 int snes_blit_target(lua_State *L, const uint16_t *src, int lines, const char *who)
 {
     int w, h;
@@ -212,30 +350,7 @@ int snes_blit_target(lua_State *L, const uint16_t *src, int lines, const char *w
         return luaL_error(L, "%s: at most 1280 pixels wide", who);
     const char *filt = luaL_optstring(L, 4, NULL);
     const int mode = filt ? (strcmp(filt, "trinitron") == 0 ? 3 : strcmp(filt, "crt") == 0 ? 2 : strcmp(filt, "blend") == 0 ? 1 : 0) : 0;
-    if (mode != 0) {
-        snes_blit_filtered(src, lines, dst, w, dw, dh, mode);
-    } else if (dw == SNES_W && dh == lines) {
-        for (int y = 0; y < lines; y++)
-            memcpy(dst + (size_t)y * (size_t)w, src + (size_t)y * SNES_W, SNES_W * sizeof(uint16_t));
-    } else {
-        /* nearest neighbour to dw x dh: a table of the source column of each column, and a row that repeats is a copy */
-        static uint16_t xmap[1280];
-        for (int x = 0; x < dw; x++)
-            xmap[x] = (uint16_t)(x * SNES_W / dw);
-        int prev = -1;
-        for (int y = 0; y < dh; y++) {
-            const int sy = y * lines / dh;
-            uint16_t *row = dst + (size_t)y * (size_t)w;
-            if (sy == prev) {
-                memcpy(row, row - w, (size_t)dw * sizeof(uint16_t));
-                continue;
-            }
-            const uint16_t *s = src + (size_t)sy * SNES_W;
-            for (int x = 0; x < dw; x++)
-                row[x] = s[xmap[x]];
-            prev = sy;
-        }
-    }
+    snes_blit_scale_ex(src, lines, dst, w, dw, dh, mode, BLIT_BANDS);
     lua_pushinteger(L, lines);
     return 1;
 }

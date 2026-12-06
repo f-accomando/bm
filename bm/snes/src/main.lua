@@ -94,6 +94,7 @@ end
 -- (16 tiles in a row, the second name table below the first) into a 128 x 256 PNG in /docs; bm Pixel imports it (Sheet > Import a PNG).
 local SPR_SIZES = { { 1, 2 }, { 1, 4 }, { 1, 8 }, { 2, 4 }, { 2, 8 }, { 4, 8 }, { 2, 4 }, { 2, 4 } }     -- tiles a side: small and large
 local toast, export_n = nil, 0
+local srm, pending_sram, sram_err = "", nil, nil
 function export_sprites()
   local d = snes_debug()
   local ob = tonumber(d.regs:match("obsel (%x+)"), 16) or 0
@@ -214,7 +215,6 @@ local function adapt()
     win_n, win_t, win_dr, win_u, win_d = 0, 0, 0, 0, 0
   end
 end
-local srm = ""
 
 -- The ROM folder is /snes.
 local rom_dir = "snes"
@@ -243,7 +243,21 @@ end
 
 local function save_sram()
   local s = snes_sram()
-  if s and srm ~= "" then doc_write(srm, s) end
+  if srm == "" then pending_sram = nil; return true end
+  if s then pending_sram = s end
+  if not pending_sram then return true end
+  local ok, why = doc_write(srm, pending_sram)
+  if ok then
+    local rec = sram_err ~= nil
+    pending_sram, sram_err = nil, nil
+    if rec then toast = nil; log("snes save " .. srm .. ": ok") end
+    return true
+  end
+  local r = tostring(why or "write failed")
+  log("snes save " .. srm .. ": " .. r)
+  sram_err = "Save failed: " .. r
+  toast = sram_err:sub(1, 26)
+  return false
 end
 
 -- A DSP-1/2/3/4 cartridge needs the firmware of the chip (not in the repository): dspN.rom (8192 bytes), dsp1b.rom, or N.program.rom with N.data.rom, in /snes (or /sfc, the old folder).
@@ -290,6 +304,7 @@ local function open_rom(d)
   if info.dsp > 0 then load_dsp_fw(info.dsp) end
   local base = d.name:gsub("%.[^.]*$", ""):gsub("[^%w_%-]", ""):sub(1, 8)
   if base == "" then base = "rom" end
+  pending_sram, sram_err = nil, nil
   srm = info.sram > 0 and (base .. ".srm") or ""
   if srm ~= "" then
     local s = doc_read(srm)
@@ -528,7 +543,7 @@ function _update()
       elseif menusel == 6 then kb_player = not kb_player; pad_layout(); save_prefs()
       elseif menusel == 7 then export_sprites()
       elseif menusel == 8 then log_on = not log_on; log("snes log " .. (log_on and "on" or "off")); save_prefs()
-      elseif launched then save_sram(); quit() else save_sram(); state = "browse"; list_roms() end
+      elseif launched then save_sram(); quit() else save_sram(); state = "browse"; list_roms(); if sram_err and not msg then msg = sram_err end end
     end
     if btnp("b") or kedge(0x29) then state = "run"; holdmenu = 0 end
   end

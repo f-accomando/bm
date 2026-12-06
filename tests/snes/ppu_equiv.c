@@ -178,10 +178,108 @@ static int rotation(void)
     return bad;
 }
 
+static int mock_workers(void) { return 3; }
+static int mock_par(void (*fn)(void *), void *const *blks, unsigned n)
+{
+    for (int i = (int)n - 1; i >= 0; i--) fn(blks[i]);
+    return (int)(n > 0 ? n - 1 : 0);
+}
+
+static void run_deferred_frame(int f, int use_par)
+{
+    ppu_reset();
+    ppu_reset_ref();
+    random_state();
+    S.bgmode = (uint8_t)((S.bgmode & 0xF8) | (f & 7));
+    S.vmain = 0; S.vmaddr = 0; S.vmpre = 0;
+    S.oamaddr = (uint16_t)(S.oamaddr_reload & ~1u); S.oam_latch = 0;
+    S.cgadd = 0; S.cgflip = 0; S.cglatch = 0;
+    S.bgofs_latch = 0; S.m7_latch = 0;
+    if (use_par) {
+        memset(S.picture, 0x5A, 224 * SNES_W * sizeof(uint16_t));
+        ppu_rec_frame_begin(1);
+    }
+    for (int y = 0; y < 224; y++) {
+        if (rnd() % 5 == 0) S.hofs[rnd() & 3] = (uint16_t)(rnd() & 0x3FF);
+        if (rnd() % 7 == 0) {
+            S.wh0 = (uint8_t)rnd(); S.wh1 = (uint8_t)rnd();
+            S.wh2 = (uint8_t)rnd(); S.wh3 = (uint8_t)rnd();
+        }
+        if (rnd() % 6 == 0) {
+            S.cgadsub ^= (uint8_t)rnd();
+            S.cgwsel ^= (uint8_t)(rnd() & 0xF2);
+        }
+        if (use_par) ppu_rec_line(y);
+        else ppu_line_ref(y);
+
+        /* >20 CGRAM ($2122) writes across the frame to exercise the 16-slot CoW overflow fallback */
+        if (y % 7 == 0) {
+            const uint8_t ci = (uint8_t)rnd();
+            const uint8_t lo = (uint8_t)rnd(), hi = (uint8_t)(rnd() & 0x7F);
+            snes_ppu_write(0x2121, ci);
+            snes_ppu_write(0x2122, lo);
+            snes_ppu_write(0x2122, hi);
+            if (!use_par) ppu_cgram_write_ref(ci);
+        }
+        /* Mid-frame VRAM ($2118) and OAM ($2104) writes to exercise ppu_flush_pending() barriers */
+        if (y == 150) {
+            const uint16_t wa = (uint16_t)(rnd() & 0x7FFF);
+            snes_ppu_write(0x2115, 0);
+            snes_ppu_write(0x2116, (uint8_t)wa);
+            snes_ppu_write(0x2117, (uint8_t)(wa >> 8));
+            for (int i = 0; i < 6; i++) {
+                snes_ppu_write(0x2118, (uint8_t)rnd());
+                snes_ppu_write(0x2119, (uint8_t)rnd());
+            }
+        }
+        if (y == 190) {
+            snes_ppu_write(0x2104, (uint8_t)rnd());
+            snes_ppu_write(0x2104, (uint8_t)rnd());
+        }
+    }
+    if (use_par) ppu_flush_pending();
+}
+
+static int test_deferred_bands(void)
+{
+    static uint16_t ref_pic[224 * SNES_W];
+    int bad = 0;
+    for (int f = 0; f < 40; f++) {
+        const uint64_t seed = rs;
+        snes_ppu_par_set(NULL, NULL, 0);
+        run_deferred_frame(f, 0);
+        memcpy(ref_pic, S.picture, sizeof ref_pic);
+
+        rs = seed;
+        snes_ppu_par_set(mock_workers, mock_par, 1);
+        run_deferred_frame(f, 1);
+        if (memcmp(ref_pic, S.picture, sizeof ref_pic) != 0) {
+            for (int y = 0; y < 224; y++) {
+                for (int x = 0; x < SNES_W; x++) {
+                    if (ref_pic[y * SNES_W + x] != S.picture[y * SNES_W + x]) {
+                        printf("deferred bands MISMATCH frame %d line %d x %d: ref %04X new %04X mode %d\n",
+                               f, y, x, ref_pic[y * SNES_W + x], S.picture[y * SNES_W + x], S.bgmode & 7);
+                        y = 224;
+                        break;
+                    }
+                }
+            }
+            bad = 1;
+            break;
+        }
+    }
+    snes_ppu_par_set(NULL, NULL, 0);
+    ppu_reset();
+    ppu_reset_ref();
+    printf("ppu deferred bands: 40 frames, %s\n", bad ? "FAILED" : "ok");
+    return bad;
+}
+
 int main(int argc, char **argv)
 {
     ppu_reset(); ppu_reset_ref();
     if (rotation()) return 1;
+    if (test_deferred_bands()) return 1;
     if (argc > 1 && !strcmp(argv[1], "bench")) { bench(argc > 2 ? atoi(argv[2]) : 200); return 0; }
     return equiv(argc > 2 ? atoi(argv[2]) : 400);
 }

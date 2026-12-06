@@ -159,6 +159,9 @@ void dsp_tick(void);                    /* one sample (every 32 cycles of the so
 /* snes_ppu.c */
 void ppu_reset(void);
 void ppu_line(int y);                   /* draws line y into S.picture */
+void ppu_rec_frame_begin(int par_ok);
+void ppu_rec_line(int y);
+void ppu_flush_pending(void);
 void ppu_cgram_write(int index);
 void ppu_vram_dirty(uint16_t byte_addr);       /* the video RAM changed at this byte: the decoded tile is dropped */
 void ppu_vram_dirty_all(void);              /* the video RAM changed everywhere (a reset, a test that fills it) */

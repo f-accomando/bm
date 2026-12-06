@@ -360,6 +360,7 @@ static void vprefetch(void)
 }
 static void vwrite(int hi, uint8_t v)
 {
+    ppu_flush_pending();
     uint32_t ba = ((uint32_t)vaddr(S.vmaddr & 0x7FFF) << 1) & 0xFFFF;
     S.vram[ba + hi] = v;
     ppu_vram_dirty((uint16_t)(ba + hi));
@@ -375,9 +376,10 @@ void snes_ppu_write(uint16_t o, uint8_t v)
     switch (o) {
     case 0x2100: S.inidisp = v; break;
     case 0x2101: S.obsel = v; break;
-    case 0x2102: S.oamaddr_reload = (uint16_t)((S.oamaddr_reload & 0x200) | (v << 1)); S.oamaddr = S.oamaddr_reload; break;
-    case 0x2103: S.oamaddr_reload = (uint16_t)((S.oamaddr_reload & 0x1FE) | ((v & 1) << 9)); S.oamaddr = S.oamaddr_reload; S.oamrot = (uint8_t)(v >> 7); break;
+    case 0x2102: ppu_flush_pending(); S.oamaddr_reload = (uint16_t)((S.oamaddr_reload & 0x200) | (v << 1)); S.oamaddr = S.oamaddr_reload; break;
+    case 0x2103: ppu_flush_pending(); S.oamaddr_reload = (uint16_t)((S.oamaddr_reload & 0x1FE) | ((v & 1) << 9)); S.oamaddr = S.oamaddr_reload; S.oamrot = (uint8_t)(v >> 7); break;
     case 0x2104:
+        ppu_flush_pending();
         if (S.oamaddr >= 0x200) S.oam[0x200 + (S.oamaddr & 0x1F)] = v;
         else if (!(S.oamaddr & 1)) S.oam_latch = v;
         else { S.oam[S.oamaddr - 1] = S.oam_latch; S.oam[S.oamaddr] = v; }
@@ -548,6 +550,7 @@ static void run_dma(uint8_t mask)
                 const uint8_t *pat = dma_pat[d->dmap & 7];
                 const unsigned b0 = 0x2100u + d->bbad;
                 if (b0 == 0x2118 && (d->dmap & 7) == 1 && (S.vmain & 0x8F) == 0x80 && !(count & 1)) {     /* the usual VRAM copy: words, step 1, no remap */
+                    ppu_flush_pending();
                     for (uint32_t i = 0; i < count; i += 2) {
                         const uint32_t ba = ((uint32_t)(S.vmaddr & 0x7FFF) << 1);
                         S.vram[ba] = src[i]; S.vram[ba + 1] = src[i + 1];
@@ -831,9 +834,11 @@ int snes_frame_break(uint16_t pad1, uint16_t pad2, int render, int brk)
         S.line = L;
         S.line_clk = 0;
         if (L == 0) {
+            ppu_rec_frame_begin(!dbg && !resume);
             S.vblank = 0; S.nmiflag = 0; S.joybusy = 0;
             snes_hdma_init();
         } else if (L == S.lines) {
+            ppu_flush_pending();
             S.vblank = 1; S.nmiflag = 1;
             if (S.nmitimen & 0x80) S.nmi_pending = 1;
             if (S.nmitimen & 1) { S.joyauto1 = S.joy1; S.joyauto2 = S.joy2; S.joyshift1 = S.joyshift2 = 0xFFFF; S.joybusy = 1; }   /* the auto-read empties the pads' shift registers: a manual $4016 read without a new strobe gives 1s (Doom tests this to tell a pad from a mouse) */
@@ -861,11 +866,11 @@ int snes_frame_break(uint16_t pad1, uint16_t pad2, int render, int brk)
         if (dbg) {
             if (ia >= 0) {
                 n_instr += (uint32_t)cpu_run_dbg(ia, 0);
-                if (cpu_dbg_hit) { rs_line = L; rs_ia = ia; return cpu_pc24(); }
+                if (cpu_dbg_hit) { ppu_flush_pending(); rs_line = L; rs_ia = ia; return cpu_pc24(); }
                 S.irq_pending = 1; S.timeup = 1;
             }
             n_instr += (uint32_t)cpu_run_dbg(end, 0);
-            if (cpu_dbg_hit) { rs_line = L; rs_ia = -1; return cpu_pc24(); }
+            if (cpu_dbg_hit) { ppu_flush_pending(); rs_line = L; rs_ia = -1; return cpu_pc24(); }
         } else {
             if (ia >= 0) {
                 n_instr += (uint32_t)cpu_run(ia); S.irq_pending = 1; S.timeup = 1;
@@ -892,7 +897,7 @@ int snes_frame_break(uint16_t pad1, uint16_t pad2, int render, int brk)
             const uint32_t b = now_us();
             uint32_t mb[3] = {0, 0, 0}, mc[3] = {0, 0, 0};
             if (meter_fn) meter_fn(mb);
-            if (L < S.lines && render) ppu_line(L);
+            if (L < S.lines && render) ppu_rec_line(L);
             const uint32_t c = now_us();
             if (meter_fn) meter_fn(mc);
             const uint32_t sp_line = acc_spc - sp0;
@@ -903,8 +908,9 @@ int snes_frame_break(uint16_t pad1, uint16_t pad2, int render, int brk)
                 const uint32_t sl = acc_spc_m[i] - sm0[i], cp = mb[i] - m_prev[i];
                 m_part[0][i] += cp > sl ? cp - sl : 0; m_part[1][i] += sl; m_part[2][i] += mc[i] - mb[i]; m_prev[i] = mc[i];
             }
-        } else if (L < S.lines && render) ppu_line(L);
+        } else if (L < S.lines && render) ppu_rec_line(L);
     }
+    ppu_flush_pending();
     gsu_done -= 262 * LINE_CLK;
     if (S.sa1) sa1_frame_end();
     dsp_done -= 262 * LINE_CLK;
