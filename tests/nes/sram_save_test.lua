@@ -128,10 +128,10 @@ step()
 step({ btnp = { down = true } })
 step({ btnp = { a = true } })
 
--- 1. First save fails at frame 600; toast <= 26 chars and log records failure.
+-- 1. First save fails at frame 3600; toast <= 26 chars and log records failure.
 sram_val = "NES_SRAM_1"
 write_ok, write_why = false, "disk full and read only filesystem"
-for _ = 1, 600 do step() end
+for _ = 1, 3600 do step() end
 local nw = nsv_writes()
 check(#nw == 1 and nw[1].name == "zelda_le.nsv" and nw[1].data == "NES_SRAM_1",
   "first save writes zelda_le.nsv")
@@ -201,6 +201,32 @@ step({ btnp = { a = true } })
 render()
 check(has_print(function(t) return t:sub(1, 13) == "Save failed: " end) == nil,
   "opening new ROM clears prior sram_err")
+
+-- 6. Unchanged SRAM skips doc_write (last_sram), and periodic save respects 1800-frame backoff.
+rom_sram_size = 8192
+write_ok = true
+sram_val = "NES_SRAM_3"
+step({ btnp = { down = true } }) -- select zelda_legend.nes
+step({ btnp = { a = true } })
+local base_n = #nsv_writes()
+step({ key = { [0x29] = true } }) -- menu open saves NES_SRAM_3
+check(#nsv_writes() == base_n + 1 and nsv_writes()[#nsv_writes()].data == "NES_SRAM_3",
+  "first save of NES_SRAM_3 writes")
+step({ btnp = { b = true } })
+step({ key = { [0x29] = true } }) -- reopen menu with same NES_SRAM_3 -> skipped
+check(#nsv_writes() == base_n + 1, "unchanged SRAM skips redundant doc_write")
+step({ btnp = { b = true } })
+for _ = 1, 2000 do step() end -- frames == 2000
+sram_val = "NES_SRAM_4"
+write_ok, write_why = false, "busy"
+step({ key = { [0x29] = true } }) -- forced save fails -> sram_backoff = 3800
+check(#nsv_writes() == base_n + 2, "forced save writes despite backoff")
+step({ btnp = { b = true } })
+for _ = 1, 1600 do step() end -- frames == 3600 < 3800 -> periodic save skipped
+check(#nsv_writes() == base_n + 2, "periodic save at 3600 skipped during backoff")
+for _ = 1, 3600 do step() end -- frames == 7200 >= 3800 -> periodic save retries
+check(#nsv_writes() == base_n + 3 and nsv_writes()[#nsv_writes()].data == "NES_SRAM_4",
+  "periodic save at 7200 retries after backoff")
 
 io.write(string.format("nes sram_save: %d checks, %d failed\n", checks, fails))
 os.exit(fails == 0 and 0 or 1)

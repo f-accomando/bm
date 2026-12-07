@@ -505,7 +505,7 @@ static const uint8_t dma_len[8] = { 1, 2, 2, 4, 4, 4, 2, 4 };
 
 static void dma_unit(snes_dma_t *d, uint32_t abus, int to_b, int idx)
 {
-    uint16_t b = (uint16_t)(0x2100 + d->bbad + dma_pat[d->dmap & 7][idx & 3]);
+    uint16_t b = (uint16_t)(0x2100u + ((d->bbad + dma_pat[d->dmap & 7][idx & 3]) & 0xFFu));
     if (to_b) {
         uint8_t v = raw_read(abus);
         if (b != 0x2180 || 1) {
@@ -559,7 +559,7 @@ static void run_dma(uint8_t mask)
                     }
                 } else
                 for (uint32_t i = 0; i < count; i++) {
-                    const unsigned reg = b0 + pat[i & 3];
+                    const unsigned reg = 0x2100u + ((d->bbad + pat[i & 3]) & 0xFFu);
                     const uint8_t v = src[i];
                     if (reg == 0x2118) vwrite(0, v);
                     else if (reg == 0x2119) vwrite(1, v);
@@ -839,6 +839,7 @@ int snes_frame_break(uint16_t pad1, uint16_t pad2, int render, int brk)
             snes_hdma_init();
         } else if (L == S.lines) {
             ppu_flush_pending();
+            if (!(S.inidisp & 0x80)) S.oamaddr = S.oamaddr_reload;
             S.vblank = 1; S.nmiflag = 1;
             if (S.nmitimen & 0x80) S.nmi_pending = 1;
             if (S.nmitimen & 1) { S.joyauto1 = S.joy1; S.joyauto2 = S.joy2; S.joyshift1 = S.joyshift2 = 0xFFFF; S.joybusy = 1; }   /* the auto-read empties the pads' shift registers: a manual $4016 read without a new strobe gives 1s (Doom tests this to tell a pad from a mouse) */

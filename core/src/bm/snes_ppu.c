@@ -80,7 +80,7 @@ static ppu_ctx_t ppu_ctx[PPU_BANDS];
 
 #if PPU_BANDS > 1
 typedef struct {
-    uint8_t inidisp, obsel, bgmode, setini;
+    uint8_t inidisp, obsel, bgmode, mosaic, setini;
     uint8_t sc[4];
     uint16_t nba[4], hofs[4], vofs[4];
     uint16_t oamaddr_reload;
@@ -282,7 +282,9 @@ static void draw_bg(PPU_R_PARAM int n, int y, int bpp, int pal_base_mode0, ppu_c
     const int big = (R(bgmode) >> (4 + n)) & 1, tsh = big ? 4 : 3;       /* tsh: log2 of the tile size (the ARM1176 has no divide) */
     const int sc = R(sc[n]), wide = sc & 1, tall = sc & 2;
     const uint32_t chr_base = R(nba[n]);
-    const int sy = (y + R(vofs[n])) & 0x3FF;
+    const int msize = (R(mosaic) & (1 << n)) ? (R(mosaic) >> 4) + 1 : 1;
+    const int my = msize > 1 ? y - (y % msize) : y;
+    const int sy = (my + R(vofs[n])) & 0x3FF;
     const int ty = sy >> tsh;
     /* the tile map: the address of the entry of tile column tcol is base_a + (tcol & 31) * 2 + (tcol & 32) * wsh, all modulo 64 KB */
     const uint32_t map_base = (uint32_t)(sc & 0xFC) << 9;
@@ -366,6 +368,13 @@ done:
     if (any) {
         ctx->bgany[n] = 1;
         memcpy(oi, ti + px0, 256); memcpy(op, tp + px0, 256);
+        if (msize > 1) {
+            for (int x = 0; x < 256; x += msize) {
+                const uint8_t ci = oi[x], cp = op[x];
+                const int end = (x + msize < 256) ? x + msize : 256;
+                for (int i = x + 1; i < end; i++) { oi[i] = ci; op[i] = cp; }
+            }
+        }
     }
 }
 
@@ -655,13 +664,14 @@ static void ppu_line_ctx(int y, ppu_ctx_t *ctx, int in_par)
             for (int x = 0; x < SNES_W; x += 4) sub_any |= (ld(s_idx + x) != 0);
         }
         if (!sub_any) {                                 /* the fixed colour, or a sub screen with nothing on it (the back drop is the fixed colour): the mixed colour of every palette entry, made once */
-            const uint32_t key = (uint32_t)bright | (uint32_t)R(fixr) << 4 | (uint32_t)R(fixg) << 9 | (uint32_t)R(fixb) << 14 | (uint32_t)(R(cgadsub) & 0xC0) << 16;
+            const int eff_half = half && !use_sub;
+            const uint32_t key = (uint32_t)bright | (uint32_t)R(fixr) << 4 | (uint32_t)R(fixg) << 9 | (uint32_t)R(fixb) << 14 | (uint32_t)(R(cgadsub) & 0x80) << 16 | (uint32_t)eff_half << 22;
             if (ctx->m_gen != pgen || ctx->m_key != key) {
                 for (int k = 0; k < 256; k++) {
                     const unsigned c = pal[k];
                     int rr = (int)(c & 31), gg = (int)((c >> 5) & 31), bb = (int)((c >> 10) & 31);
                     if (add) { rr += R(fixr); gg += R(fixg); bb += R(fixb); } else { rr -= R(fixr); gg -= R(fixg); bb -= R(fixb); }
-                    if (half) { rr >>= 1; gg >>= 1; bb >>= 1; }
+                    if (eff_half) { rr >>= 1; gg >>= 1; bb >>= 1; }
                     rr = rr < 0 ? 0 : rr > 31 ? 31 : rr; gg = gg < 0 ? 0 : gg > 31 ? 31 : gg; bb = bb < 0 ? 0 : bb > 31 ? 31 : bb;
                     ctx->mlut[k] = (uint16_t)(ctx->rt[rr] | ctx->gt[gg] | ctx->bt[bb]);
                 }
@@ -690,9 +700,9 @@ static void ppu_line_ctx(int y, ppu_ctx_t *ctx, int in_par)
             const uint32_t c = ctx->pal8[idx], sc = s_idx[x] ? ctx->pal8[s_idx[x]] : fix8;
             uint32_t v;      /* each lane is 8 times the 5-bit value: a sum above 31 saturates at 255 (31 after the shift), a difference below 0 stops at 0, a half is (a + b) >> 1 */
             switch (mode_k) {
-            case 3: v = lane_uhadd(c, sc); break;
+            case 3: v = s_idx[x] ? lane_uhadd(c, sc) : lane_uqadd(c, sc); break;
             case 2: v = lane_uqadd(c, sc); break;
-            case 1: v = lane_uhadd(lane_uqsub(c, sc), 0); break;
+            case 1: v = s_idx[x] ? lane_uhadd(lane_uqsub(c, sc), 0) : lane_uqsub(c, sc); break;
             default: v = lane_uqsub(c, sc); break;
             }
             dst[x] = (uint16_t)(ctx->rt[(v >> 3) & 31] | ctx->gt[(v >> 11) & 31] | ctx->bt[(v >> 19) & 31]);
@@ -716,7 +726,7 @@ static void ppu_line_ctx(int y, ppu_ctx_t *ctx, int in_par)
             int rr, gg, bb;
             if (add) { rr = (int)(cr + sr); gg = (int)(cg + sg); bb = (int)(cb + sb); }
             else { rr = (int)cr - (int)sr; gg = (int)cg - (int)sg; bb = (int)cb - (int)sb; }
-            if (half && !clip) { rr >>= 1; gg >>= 1; bb >>= 1; }
+            if (half && !clip && (!use_sub || s_idx[x] != 0)) { rr >>= 1; gg >>= 1; bb >>= 1; }
             cr = (unsigned)(rr < 0 ? 0 : rr > 31 ? 31 : rr);
             cg = (unsigned)(gg < 0 ? 0 : gg > 31 ? 31 : gg);
             cb = (unsigned)(bb < 0 ? 0 : bb > 31 ? 31 : bb);
@@ -729,7 +739,7 @@ static void ppu_line_ctx(int y, ppu_ctx_t *ctx, int in_par)
 #if PPU_BANDS > 1
 static void snap_line_reg(ppu_line_reg_t *r)
 {
-    r->inidisp = S.inidisp; r->obsel = S.obsel; r->bgmode = S.bgmode; r->setini = S.setini;
+    r->inidisp = S.inidisp; r->obsel = S.obsel; r->bgmode = S.bgmode; r->mosaic = S.mosaic; r->setini = S.setini;
     memcpy(r->sc, S.sc, sizeof r->sc);
     memcpy(r->nba, S.nba, sizeof r->nba);
     memcpy(r->hofs, S.hofs, sizeof r->hofs);

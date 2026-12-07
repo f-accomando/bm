@@ -27,8 +27,8 @@
     .global ppu_mix_sub_arm
     .type   ppu_mix_sub_arm, %function
 
-/* one loop of 256 pixels; \op is the lane maths on r9 (main colour) and lr (the colour behind it); \post runs after it */
-    .macro MIXLOOP op, post=
+/* one loop of 256 pixels; \op is the lane maths on r9 (main colour) and lr (the colour behind it); \op_eq (if given) runs first; \post runs after it */
+    .macro MIXLOOP op, op_eq=, post=
 10:
     ldrb    r10, [r1, #256]             @ the maths flag
     ldrb    r11, [r1], #1               @ palette index; the next pixel
@@ -39,6 +39,9 @@
     ldrh    r11, [r11]                  @ the pixel with no maths
     cmp     r12, #0                     @ sub index 0: nothing behind, the fixed colour
     moveq   lr, r8
+    .ifnb   \op_eq
+    \op_eq  r9, r9, lr
+    .endif
     \op     r9, r9, lr
     \post
     and     r12, r9, #0xF8              @ red: the lane is 8 * (5 bits); the tables hold one word for each of the 32 values: offset = lane / 2
@@ -59,7 +62,7 @@
 /* The loop for brightness 15 (mode bit 2): four pixels a turn. A group with no flag is four palette lookups. In a group with a flag the maths
  * runs for the four pixels and the flag selects the lookup (no branch on the data). The result is packed from the lanes with shifts (no tables):
  * red = lane bits 3-7 to 11-15, green = bits 11-15 to 6-10 and its top bit also to bit 5, blue = bits 19-23 to 0-4. r5 holds the four flags. */
-    .macro PIX k, op, post=
+    .macro PIX k, op, op_eq=, post=
     ldrb    r11, [r1, #\k]
     ldrb    r12, [r1, #768+\k]
     ldr     r9, [r3, r11, lsl #2]
@@ -68,6 +71,9 @@
     cmp     r12, #0
     moveq   lr, r8
     ldrh    r11, [r11]
+    .ifnb   \op_eq
+    \op_eq  r9, r9, lr
+    .endif
     \op     r9, r9, lr
     \post
     lsr     r12, r9, #19
@@ -82,7 +88,7 @@
     strh    r12, [r0, #2 * \k]
     .endm
 
-    .macro FASTLOOP op, post=
+    .macro FASTLOOP op, op_eq=, post=
     add     r2, r1, #256                @ end of the line
 10:
     ldr     r5, [r1, #256]              @ the flags of 4 pixels
@@ -106,10 +112,10 @@
     strh    r12, [r0, #6]
     b       13f
 12:
-    PIX     0, \op, "\post"
-    PIX     1, \op, "\post"
-    PIX     2, \op, "\post"
-    PIX     3, \op, "\post"
+    PIX     0, \op, "\op_eq", "\post"
+    PIX     1, \op, "\op_eq", "\post"
+    PIX     2, \op, "\op_eq", "\post"
+    PIX     3, \op, "\op_eq", "\post"
 13:
     add     r0, r0, #8
     add     r1, r1, #4
@@ -134,10 +140,10 @@ ppu_mix_sub_arm:
     MIXLOOP op=uqadd8
     pop     {r4-r11, pc}
 .Laddhalf:
-    MIXLOOP op=uhadd8
+    MIXLOOP op=uhadd8ne, op_eq=uqadd8eq
     pop     {r4-r11, pc}
 .Lsubhalf:
-    MIXLOOP op=uqsub8, post="mov lr, #0 ; uhadd8 r9, r9, lr"
+    MIXLOOP op=uqsub8, post="movne lr, #0 ; uhadd8ne r9, r9, lr"
     pop     {r4-r11, pc}
 .Lfast:
     and     r9, r9, #3
@@ -152,10 +158,10 @@ ppu_mix_sub_arm:
     FASTLOOP op=uqadd8
     pop     {r4-r11, pc}
 .Faddhalf:
-    FASTLOOP op=uhadd8
+    FASTLOOP op=uhadd8ne, op_eq=uqadd8eq
     pop     {r4-r11, pc}
 .Fsubhalf:
-    FASTLOOP op=uqsub8, post="mov lr, #0 ; uhadd8 r9, r9, lr"
+    FASTLOOP op=uqsub8, post="movne lr, #0 ; uhadd8ne r9, r9, lr"
     pop     {r4-r11, pc}
     .size   ppu_mix_sub_arm, .-ppu_mix_sub_arm
 

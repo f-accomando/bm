@@ -48,7 +48,9 @@ static void draw_bg(int n, int y, int bpp, int pal_base_mode0)
     const uint32_t map_base = (uint32_t)(sc & 0xFC) << 9;       /* bytes */
     const uint32_t chr_base = S.nba[n];
     const int bytes_tile = bpp * 8;
-    const int sy = (y + S.vofs[n]) & 0x3FF;
+    const int msize = (S.mosaic & (1 << n)) ? (S.mosaic >> 4) + 1 : 1;
+    const int my = msize > 1 ? y - (y % msize) : y;
+    const int sy = (my + S.vofs[n]) & 0x3FF;
     const int ty = sy / tsz;
     const unsigned pal_off = (bpp == 2 && pal_base_mode0) ? (unsigned)n * 32 : 0;
     int x = 0, sx = S.hofs[n] & 0x3FF;
@@ -95,6 +97,13 @@ static void draw_bg(int n, int y, int bpp, int pal_base_mode0)
         }
         x += cnt;
         sx = (sx + cnt) & 0x3FF;
+    }
+    if (msize > 1) {
+        for (int bx = 0; bx < 256; bx += msize) {
+            const uint8_t ci = oi[bx], cp = op[bx];
+            const int end = (bx + msize < 256) ? bx + msize : 256;
+            for (int i = bx + 1; i < end; i++) { oi[i] = ci; op[i] = cp; }
+        }
     }
 }
 
@@ -316,7 +325,7 @@ void ppu_line(int y)
             int rr, gg, bb;
             if (add) { rr = (int)(r + sr); gg = (int)(g + sg); bb = (int)(b + sb); }
             else { rr = (int)r - (int)sr; gg = (int)g - (int)sg; bb = (int)b - (int)sb; }
-            if (half && !clip) { rr >>= 1; gg >>= 1; bb >>= 1; }
+            if (half && !clip && (!use_sub || s_lay[x] != 5)) { rr >>= 1; gg >>= 1; bb >>= 1; }
             r = (unsigned)(rr < 0 ? 0 : rr > 31 ? 31 : rr);
             g = (unsigned)(gg < 0 ? 0 : gg > 31 ? 31 : gg);
             b = (unsigned)(bb < 0 ? 0 : bb > 31 ? 31 : bb);

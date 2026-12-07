@@ -274,6 +274,51 @@ int main(int argc, char **argv)
     } else {
         printf("(no firmware files: patch and download not tested)\n");
     }
+
+    /* h5_write() without ACK must return in WRITE_WAIT_US (<= 200 ms),
+     * leaving non-blocking retransmission to subsequent ready()/read() ticks */
+    c.drop_every = 1;
+    unsigned re0;
+    h5_stats(&re0, &crc, &bad);
+    uint8_t acl_hdr[4] = { 0x01, 0x00, 0x00, 0x00 };
+    uint32_t t0 = timer_ticks();
+    h5_transport.write(2, acl_hdr, 4, NULL, 0);
+    uint32_t dt = timer_ticks() - t0;
+    CHECK(dt >= 200000u && dt <= 250000u, "write without ack took %u us", dt);
+
+    /* subsequent ready() tick retransmits and picks up the ACK once link clears */
+    c.drop_every = 0;
+    timer_delay_us(60000);
+    h5_transport.ready();
+    h5_transport.ready();
+    h5_stats(&re, &crc, &bad);
+    CHECK(re == re0 + 1, "ready() retransmit %u -> %u", re0, re);
+
+    /* back-to-back unacked writes: 200 ms + (200 ms stale-abort + 200 ms) = 600 ms */
+    c.drop_every = 1;
+    t0 = timer_ticks();
+    h5_transport.write(2, acl_hdr, 4, NULL, 0);
+    h5_transport.write(2, acl_hdr, 4, NULL, 0);
+    dt = timer_ticks() - t0;
+    CHECK(dt >= 600000u && dt <= 650000u, "two unacked writes took %u us", dt);
+
+    /* non-blocking retransmissions via ready() stop after RETRANSMIT_US * TRIES */
+    h5_stats(&re0, &crc, &bad);
+    for (int i = 0; i < 40; i++) {
+        timer_delay_us(100000);
+        h5_transport.ready();
+    }
+    unsigned re_mid;
+    h5_stats(&re_mid, &crc, &bad);
+    CHECK(re_mid > re0 && re_mid - re0 <= 12, "bounded retries %u", re_mid - re0);
+    for (int i = 0; i < 10; i++) {
+        timer_delay_us(100000);
+        h5_transport.ready();
+    }
+    h5_stats(&re, &crc, &bad);
+    CHECK(re == re_mid, "retries continued after limit: %u -> %u", re_mid, re);
+    c.drop_every = 0;
+
     printf(fails ? "h5_test: %d failed\n" : "h5_test: ok\n", fails);
     return fails != 0;
 }

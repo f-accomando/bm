@@ -417,6 +417,28 @@ static void upload_lead_tests(void)
     printf("  upload frames: %d\n", f);
 }
 
+static void oamaddr_reload_tests(void)
+{
+    static uint8_t rom[0x8000];
+    memset(rom, 0, sizeof rom);
+    rom[0] = 0x80; rom[1] = 0xFE;
+    rom[0x7FFC] = 0x00; rom[0x7FFD] = 0x80;
+    snes_load(rom, sizeof rom, NULL);
+    snes_write(0x2102, 0x10);
+    snes_write(0x2103, 0x00);
+    CHECK("oamaddr_reload set to 0x20", S.oamaddr_reload == 0x20 && S.oamaddr == 0x20);
+    snes_write(0x2104, 0xAA);
+    CHECK("oamaddr advances on $2104 write", S.oamaddr == 0x21);
+    snes_write(0x2100, 0x0F);
+    snes_frame(0, 0, 0);
+    CHECK("oamaddr reloads at V-blank when inidisp = 0x0F", S.oamaddr == 0x20);
+    snes_write(0x2104, 0xBB);
+    CHECK("oamaddr advances on $2104 write before forced blank", S.oamaddr == 0x21);
+    snes_write(0x2100, 0x80);
+    snes_frame(0, 0, 0);
+    CHECK("oamaddr does not reload at V-blank when inidisp = 0x80", S.oamaddr == 0x21);
+}
+
 int main(void)
 {
     scroll_tests();
@@ -427,6 +449,7 @@ int main(void)
     manual_pad_tests();
     audio_lead_tests();
     upload_lead_tests();
+    oamaddr_reload_tests();
     cpu_tests();
     spc_tests();
     dsp_tests();

@@ -118,7 +118,7 @@ step({ btnp = { a = true } })
 -- 1. First save fails with a long reason; toast is <= 26 chars and log records the failure.
 sram_val = "SRAM_DATA_1"
 write_ok, write_why = false, "disk full and read only filesystem"
-for _ = 1, 600 do step() end
+for _ = 1, 3600 do step() end
 check(#writes == 1 and writes[1].name == "chrono_t.srm" and writes[1].data == "SRAM_DATA_1",
   "first save writes chrono_t.srm")
 check(has_log("snes save chrono_t.srm: disk full and read only filesystem") ~= nil,
@@ -173,6 +173,32 @@ step({ btnp = { a = true } })
 render()
 check(has_print(function(t) return t:sub(1, 13) == "Save failed: " end) == nil,
   "opening new ROM clears prior sram_err")
+
+-- 5. Unchanged SRAM skips doc_write (last_sram), and periodic save respects 1800-frame backoff.
+rom_sram_size = 8192
+write_ok = true
+sram_val = "SRAM_DATA_3"
+step({ btnp = { up = true } }) -- select chrono_trigger.sfc
+step({ btnp = { a = true } })
+local base_writes = #writes
+step({ key = { [0x29] = true } }) -- menu open saves SRAM_DATA_3
+check(#writes == base_writes + 1 and writes[#writes].data == "SRAM_DATA_3",
+  "first save of SRAM_DATA_3 writes")
+step({ btnp = { b = true } }) -- close menu
+step({ key = { [0x29] = true } }) -- reopen menu with same SRAM_DATA_3 -> skipped
+check(#writes == base_writes + 1, "unchanged SRAM skips redundant doc_write")
+step({ btnp = { b = true } })
+for _ = 1, 2000 do step() end -- frames == 2000
+sram_val = "SRAM_DATA_4"
+write_ok, write_why = false, "busy"
+step({ key = { [0x29] = true } }) -- forced save fails -> sram_backoff = 3800
+check(#writes == base_writes + 2, "forced save writes despite backoff")
+step({ btnp = { b = true } })
+for _ = 1, 1600 do step() end -- frames == 3600 < 3800 -> periodic save skipped
+check(#writes == base_writes + 2, "periodic save at 3600 skipped during backoff")
+for _ = 1, 3600 do step() end -- frames == 7200 >= 3800 -> periodic save retries
+check(#writes == base_writes + 3 and writes[#writes].data == "SRAM_DATA_4",
+  "periodic save at 7200 retries after backoff")
 
 io.write(string.format("snes sram_save: %d checks, %d failed\n", checks, fails))
 os.exit(fails == 0 and 0 or 1)

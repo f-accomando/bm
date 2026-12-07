@@ -95,6 +95,7 @@ end
 local SPR_SIZES = { { 1, 2 }, { 1, 4 }, { 1, 8 }, { 2, 4 }, { 2, 8 }, { 4, 8 }, { 2, 4 }, { 2, 4 } }     -- tiles a side: small and large
 local toast, export_n = nil, 0
 local srm, pending_sram, sram_err = "", nil, nil
+local last_sram, sram_backoff = nil, 0
 function export_sprites()
   local d = snes_debug()
   local ob = tonumber(d.regs:match("obsel (%x+)"), 16) or 0
@@ -241,18 +242,21 @@ local function list_roms()
   if sel > #files then sel = math.max(1, #files) end
 end
 
-local function save_sram()
+local function save_sram(force)
   local s = snes_sram()
   if srm == "" then pending_sram = nil; return true end
-  if s then pending_sram = s end
+  if s ~= nil and s ~= last_sram then pending_sram = s end
   if not pending_sram then return true end
+  if not force and frames < sram_backoff then return false end
   local ok, why = doc_write(srm, pending_sram)
   if ok then
     local rec = sram_err ~= nil
-    pending_sram, sram_err = nil, nil
+    last_sram = pending_sram
+    pending_sram, sram_err, sram_backoff = nil, nil, 0
     if rec then toast = nil; log("snes save " .. srm .. ": ok") end
     return true
   end
+  sram_backoff = frames + 1800
   local r = tostring(why or "write failed")
   log("snes save " .. srm .. ": " .. r)
   sram_err = "Save failed: " .. r
@@ -305,10 +309,11 @@ local function open_rom(d)
   local base = d.name:gsub("%.[^.]*$", ""):gsub("[^%w_%-]", ""):sub(1, 8)
   if base == "" then base = "rom" end
   pending_sram, sram_err = nil, nil
+  last_sram, sram_backoff = nil, 0
   srm = info.sram > 0 and (base .. ".srm") or ""
   if srm ~= "" then
     local s = doc_read(srm)
-    if s then snes_sram(s) end
+    if s then snes_sram(s); last_sram = s end
   end
   msg = nil
   rom_name = (d.name:gsub("[^%w%._%-]", "")):sub(1, 24)
@@ -495,7 +500,7 @@ function _init()
 end
 
 function _exit()
-  save_sram()
+  save_sram(true)
   return true
 end
 
@@ -511,7 +516,7 @@ function _update()
     -- the emulator menu: Esc on a keyboard, or L2 and R2 held for half a second on a pad (Q and E are L and R of the game)
     local esc_edge = kedge(0x29)
     if btn("l2") and btn("r2") then holdmenu = holdmenu + 1 else holdmenu = 0 end
-    if holdmenu > 30 or esc_edge then state = "menu"; menusel = 1; holdmenu = 0; toast = nil; save_sram(); kscan(); return end
+    if holdmenu > 30 or esc_edge then state = "menu"; menusel = 1; holdmenu = 0; toast = nil; save_sram(true); kscan(); return end
     local bench = AUTO and frames >= 600 and frames < 3200      -- the test build: every frame in this range is drawn, and the time of the parts is summed: the same frames in every run
     if not (AUTO and frames >= 3200) then                                -- the test build stops at frame 3200: the same picture in every run, to compare two kernels
       local tf = time()
@@ -530,20 +535,20 @@ function _update()
     end
     frames = frames + 1
     if frames % 120 == 0 then pad_layout() end
-    if frames % 600 == 0 then save_sram() end
+    if frames % 3600 == 0 then save_sram(false) end
   elseif state == "menu" then
     if nav_up() then menusel = math.max(1, menusel - 1) end
     if nav_down() then menusel = math.min(9, menusel + 1) end
     if nav_ok() then
       if menusel == 1 then state = "run"
-      elseif menusel == 2 then save_sram(); snes_reset(); state = "run"
+      elseif menusel == 2 then save_sram(true); snes_reset(); state = "run"
       elseif menusel == 3 then show_fps = not show_fps; save_prefs()
       elseif menusel == 4 then next_mode(); save_prefs()
       elseif menusel == 5 then next_filter(); save_prefs()
       elseif menusel == 6 then kb_player = not kb_player; pad_layout(); save_prefs()
       elseif menusel == 7 then export_sprites()
       elseif menusel == 8 then log_on = not log_on; log("snes log " .. (log_on and "on" or "off")); save_prefs()
-      elseif launched then save_sram(); quit() else save_sram(); state = "browse"; list_roms(); if sram_err and not msg then msg = sram_err end end
+      elseif launched then save_sram(true); quit() else save_sram(true); state = "browse"; list_roms(); if sram_err and not msg then msg = sram_err end end
     end
     if btnp("b") or kedge(0x29) then state = "run"; holdmenu = 0 end
   end

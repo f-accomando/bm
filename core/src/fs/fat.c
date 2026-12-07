@@ -195,19 +195,27 @@ static uint32_t dir_entry_lba(fat_dir_t *d, uint32_t index)
     if (d->cluster == 0) {
         return sec < vol.root_sectors ? vol.root_lba + sec : 0;
     }
-    uint32_t c = d->cluster;
-    for (uint32_t n = sec / vol.spc; n; n--) {
-        c = next_cluster(c);
+    uint32_t target = sec / vol.spc;
+    if (target < d->cur_cl_idx || d->cur_cluster < 2) {
+        d->cur_cluster = d->cluster;
+        d->cur_cl_idx = 0;
+    }
+    while (d->cur_cl_idx < target) {
+        uint32_t c = next_cluster(d->cur_cluster);
         if (is_eoc(c))
             return 0;
+        d->cur_cluster = c;
+        d->cur_cl_idx++;
     }
-    return cluster_lba(c) + sec % vol.spc;
+    return cluster_lba(d->cur_cluster) + sec % vol.spc;
 }
 
 static void dir_open_cluster(fat_dir_t *d, uint32_t cluster)
 {
     d->cluster = cluster;
     d->index = 0;
+    d->cur_cluster = cluster;
+    d->cur_cl_idx = 0;
 }
 
 static int name_eq(const char *a, const char *b, size_t n)
@@ -533,12 +541,11 @@ static int patch_sector(uint32_t lba, uint32_t off, const void *data, uint32_t l
     return write_sector(lba, wbuf);
 }
 
-/* The FSInfo free count becomes "unknown" before the first change (a PC
- * recomputes it: it is never wrong); its hint says where this mount's
- * search for free clusters starts, the next boot's starts there too. */
-static int fsinfo_unknown(void)
+/* The FSInfo hint says where this mount's search for free clusters
+ * starts, so the next boot's starts there too. */
+static int fsinfo_write_hint(void)
 {
-    if (vol.fsinfo_reset || !vol.fsinfo_lba)
+    if (!vol.fsinfo_lba)
         return 0;
     const uint8_t *s = sector(vol.fsinfo_lba);
     if (!s)
@@ -547,11 +554,27 @@ static int fsinfo_unknown(void)
         uint8_t v[8];
         wr32(v, 0xFFFFFFFF);
         wr32(v + 4, vol.next_free >= 2 && vol.next_free < vol.clusters + 2 ? vol.next_free : 0xFFFFFFFF);
-        if (patch_sector(vol.fsinfo_lba, 488, v, 8))
-            return -1;
+        if (vol.fsinfo_reset) {
+            if (patch_sector(vol.fsinfo_lba, 492, v + 4, 4))
+                return -1;
+        } else {
+            if (patch_sector(vol.fsinfo_lba, 488, v, 8))
+                return -1;
+            vol.fsinfo_reset = 1;
+        }
+    } else {
+        vol.fsinfo_reset = 1;
     }
-    vol.fsinfo_reset = 1;
     return 0;
+}
+
+/* The FSInfo free count becomes "unknown" before the first change (a PC
+ * recomputes it: it is never wrong). */
+static int fsinfo_unknown(void)
+{
+    if (vol.fsinfo_reset || !vol.fsinfo_lba)
+        return 0;
+    return fsinfo_write_hint();
 }
 
 static uint32_t eoc(void) { return vol.fat32 ? 0x0FFFFFFF : 0xFFFF; }
@@ -617,17 +640,25 @@ static void tick_only(void)
  * the FAT cannot be read (a read error must never look like "free"). */
 static uint32_t find_free(uint32_t after)
 {
-    uint32_t c = after;
-    for (uint32_t i = 0; i < vol.clusters; i++) {
-        if (++c >= vol.clusters + 2)
-            c = 2;
-        uint32_t off = vol.fat32 ? c * 4 : c * 2;
-        const uint8_t *s = sector(vol.fat_lba + off / 512);
+    const uint32_t end = vol.clusters + 2;
+    const uint32_t per = vol.fat32 ? 128 : 256;
+    uint32_t c = after >= 2 && after + 1 < end ? after + 1 : 2;
+    uint32_t rem = vol.clusters;
+    while (rem > 0) {
+        const uint8_t *s = sector(vol.fat_lba + c / per);
         if (!s)
             return 0;
-        uint32_t v = vol.fat32 ? rd32(s + off % 512) & 0x0FFFFFFF : rd16(s + off % 512);
-        if (v == 0)
-            return c;
+        uint32_t stop = (c / per + 1) * per;
+        if (stop > end)
+            stop = end;
+        for (; c < stop && rem > 0; c++, rem--) {
+            uint32_t off = (c % per) * (vol.fat32 ? 4 : 2);
+            uint32_t v = vol.fat32 ? rd32(s + off) & 0x0FFFFFFF : rd16(s + off);
+            if (v == 0)
+                return c;
+        }
+        if (c >= end)
+            c = 2;
     }
     err = "SD card full";
     return 0;
@@ -645,8 +676,8 @@ static int pick_free(uint32_t *list, uint32_t n)
             return -1;
         list[i] = c;
     }
-    vol.next_free = c + 1;
-    return 0;
+    vol.next_free = c + 1 < vol.clusters + 2 ? c + 1 : 2;
+    return fsinfo_write_hint();
 }
 
 /* clusters picked and marked between two ticks: 4 FAT32 sectors (a join
@@ -695,6 +726,7 @@ fail:
 static int free_chain(uint32_t c)
 {
     uint32_t piece[128], n = 0;
+    uint32_t min_freed = ~0u;
     for (uint32_t guard = 0; c >= 2 && c < vol.clusters + 2 && guard < vol.clusters; guard++) {
         const uint32_t next = next_cluster(c);
         if (n && (n == sizeof piece / sizeof *piece || fat_sector_of(c) != fat_sector_of(piece[0]))) {
@@ -703,12 +735,18 @@ static int free_chain(uint32_t c)
             n = 0;
             tick_only();
         }
+        if (c < min_freed)
+            min_freed = c;
         piece[n++] = c;
         if (is_eoc(next))
             break;
         c = next;
     }
-    return n ? fat_set_list(piece, n, 0, 0) : 0;
+    if (n && fat_set_list(piece, n, 0, 0))
+        return -1;
+    if (min_freed >= 2 && min_freed < vol.next_free)
+        vol.next_free = min_freed;
+    return 0;
 }
 
 static int zero_cluster(uint32_t c)
@@ -809,7 +847,8 @@ static int is_strict_83(const char *name, size_t blen, size_t elen, uint8_t sfn[
 
 static int sfn_exists(uint32_t dcluster, const uint8_t sfn[11])
 {
-    fat_dir_t d = { dcluster, 0 };
+    fat_dir_t d;
+    dir_open_cluster(&d, dcluster);
     for (;;) {
         uint32_t lba = dir_entry_lba(&d, d.index);
         if (!lba) break;
@@ -979,7 +1018,8 @@ static int dir_cluster(const char *dir, uint32_t *cluster)
  * growing it by one cluster if needed. D4: writes long pieces first, short entry last. */
 static int add_entries(uint32_t dcluster, const uint8_t *des, int count)
 {
-    fat_dir_t d = { dcluster, 0 };
+    fat_dir_t d;
+    dir_open_cluster(&d, dcluster);
     uint32_t start_idx = 0;
     int found_count = 0;
 
@@ -990,7 +1030,7 @@ static int add_entries(uint32_t dcluster, const uint8_t *des, int count)
                 err = "root directory full";
                 return -1;
             }
-            uint32_t last = dcluster, c;
+            uint32_t last = d.cur_cluster >= 2 ? d.cur_cluster : dcluster, c;
             while (!is_eoc(c = next_cluster(last)))
                 last = c;
             uint32_t nc;

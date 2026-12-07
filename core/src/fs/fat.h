@@ -26,6 +26,7 @@ typedef struct {
 typedef struct {
     uint32_t cluster;           /* 0 = FAT16 root directory */
     uint32_t index;             /* next 32-byte entry */
+    uint32_t cur_cluster, cur_cl_idx;
 } fat_dir_t;
 
 /* Mounts the volume through the block reader (sd_read). Returns 0 on

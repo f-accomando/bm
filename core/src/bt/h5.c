@@ -4,7 +4,8 @@
  * 4-byte header with sequence and acknowledgement numbers, reliable
  * commands and ACL data, no CRC from our side (Linux never sends it; we
  * check the controller's when present). Single-threaded and polled, one
- * reliable packet in flight: h5_write() returns when it is acknowledged.
+ * reliable packet in flight: h5_write() waits up to WRITE_WAIT_US for its ack,
+ * while poll() keeps retransmitting an unacknowledged packet up to TRIES.
  *
  * The byte layer is btuart.h (8 data bits, even parity on Realtek).
  */
@@ -27,6 +28,7 @@
 #define RXQ             8
 #define RETRANSMIT_US   250000u
 #define TRIES           12
+#define WRITE_WAIT_US   200000u
 
 enum { UNINIT, INIT, ACTIVE };
 
@@ -41,6 +43,7 @@ static struct {
     uint16_t out_len;
     uint8_t out[MAX_FRAME];     /* its payload, for retransmissions */
     uint32_t out_time;
+    uint32_t out_start;
     unsigned retransmits;
     /* receive */
     uint8_t frame[MAX_FRAME];
@@ -241,10 +244,15 @@ static void poll(uint32_t wait_us)
         rx_byte((uint8_t)c);
         c = btuart_ready() ? btuart_read(0) : -1;
     }
-    if (h.outstanding && timer_ticks() - h.out_time > RETRANSMIT_US) {
-        h.retransmits++;
-        send_frame(1, h.out_seq, h.out_type, h.out, h.out_len, NULL, 0);
-        h.out_time = timer_ticks();
+    if (h.outstanding) {
+        uint32_t now = timer_ticks();
+        if (now - h.out_start >= RETRANSMIT_US * TRIES) {
+            h.outstanding = 0;                      /* given up: carry on */
+        } else if (now - h.out_time > RETRANSMIT_US) {
+            h.retransmits++;
+            send_frame(1, h.out_seq, h.out_type, h.out, h.out_len, NULL, 0);
+            h.out_time = timer_ticks();
+        }
     }
     if (h.ack_pending)
         send_frame(0, 0, T_ACK, NULL, 0, NULL, 0);
@@ -315,8 +323,9 @@ static void h5_write(uint8_t type, const uint8_t *hdr, unsigned hlen,
     if (h.state != ACTIVE || hlen + dlen > sizeof h.out)
         return;
     uint32_t t0 = timer_ticks();
-    while (h.outstanding && timer_ticks() - t0 < RETRANSMIT_US * TRIES)
+    while (h.outstanding && timer_ticks() - t0 < WRITE_WAIT_US)
         poll(1000);
+    h.outstanding = 0;                              /* abort stale packet */
     memcpy(h.out, hdr, hlen);
     if (dlen)
         memcpy(h.out + hlen, data, dlen);
@@ -325,19 +334,18 @@ static void h5_write(uint8_t type, const uint8_t *hdr, unsigned hlen,
     h.out_seq = h.tx_seq;
     h.tx_seq = (h.tx_seq + 1) & 7;
     h.outstanding = 1;
-    h.out_time = timer_ticks();
+    h.out_start = h.out_time = timer_ticks();
     send_frame(1, h.out_seq, type, h.out, h.out_len, NULL, 0);
     t0 = timer_ticks();
-    while (h.outstanding && timer_ticks() - t0 < RETRANSMIT_US * TRIES)
+    while (h.outstanding && timer_ticks() - t0 < WRITE_WAIT_US)
         poll(1000);
-    h.outstanding = 0;                              /* given up: carry on */
 }
 
 static int h5_ready(void)
 {
     if (h.qt != h.qh)
         return 1;
-    if (btuart_ready())
+    if (btuart_ready() || h.outstanding)
         poll(0);
     return h.qt != h.qh;
 }

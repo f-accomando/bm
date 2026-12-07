@@ -28,9 +28,12 @@ static int corrupt;                     /* a card that gets a write of several s
 /* the volume, read from the image (fat.c keeps it to itself): FAT32 */
 static struct { uint32_t part, spc, fat, fatsz, nfats, fsinfo; } g;
 static uint32_t fat_writes;             /* sectors written in the FATs */
+static uint32_t fat_reads;              /* sectors read in the FATs */
 
 int sd_read(uint32_t lba, uint32_t count, void *buf)
 {
+    for (uint32_t i = 0; i < count; i++)
+        fat_reads += g.fat && lba + i >= g.fat && lba + i < g.fat + g.nfats * g.fatsz;
     return fseek(img, (long)lba * 512, SEEK_SET) || fread(buf, 512, count, img) != count ? -1 : 0;
 }
 
@@ -789,16 +792,16 @@ int main(int argc, char **argv)
     fat_write_runs(1);
 
     /* a small file: only the sectors with data of its last cluster (it was
-     * the whole cluster, zeros past the end), its FAT entry, the entry */
+     * the whole cluster, zeros past the end), its FAT entry, FSInfo, the entry */
     {
         uint32_t w0 = writes;
         CHECK(fat_write_file("/mix", "ONE.BIN", "x", 1) == 0);
-        CHECK(writes - w0 <= 1 + g.nfats + 1);
+        CHECK(writes - w0 <= 1 + g.nfats + 1 + (g.fsinfo != 0));
         CHECK(read_back("/mix/one.bin", (const uint8_t *)"x", 1));
         uint8_t *t = pattern((size_t)g.spc * 512 + 700, 5);     /* a cluster, then 700 bytes */
         w0 = writes;
         CHECK(fat_write_file("/mix", "TAIL.BIN", t, (size_t)g.spc * 512 + 700) == 0);
-        CHECK(writes - w0 <= g.spc + 2 + 2 * g.nfats + 1);
+        CHECK(writes - w0 <= g.spc + 2 + 2 * g.nfats + 1 + (g.fsinfo != 0));
         CHECK(read_back("/mix/tail.bin", t, (size_t)g.spc * 512 + 700));
         free(t);
     }
@@ -810,6 +813,32 @@ int main(int argc, char **argv)
         CHECK(sd_read(g.fsinfo, 1, fi) == 0 && le32(fi) == 0x41615252);
         const uint32_t hint = le32(fi + 492);
         CHECK(le32(fi + 488) == 0xFFFFFFFF && hint >= 2 && hint != 0xFFFFFFFF);
+    }
+
+    /* repeated overwrites of the same file keep FSInfo+492 within [2, clusters+2)
+     * without growing FAT reads */
+    {
+        const size_t rw_len = (size_t)g.spc * 512 * 8;
+        uint8_t *rw = pattern(rw_len, 12345);
+        const uint32_t clusters = fat_total_clusters();
+        CHECK(fat_write_file("/mix", "REWRITE.BIN", rw, rw_len) == 0);
+        uint32_t max_reads = 0;
+        for (int i = 0; i < 20; i++) {
+            fat_reads = 0;
+            CHECK(fat_write_file("/mix", "REWRITE.BIN", rw, rw_len) == 0);
+            if (i < 2) {
+                if (fat_reads > max_reads)
+                    max_reads = fat_reads;
+            } else {
+                CHECK(fat_reads <= max_reads);
+            }
+            uint8_t fi[512];
+            CHECK(sd_read(g.fsinfo, 1, fi) == 0);
+            const uint32_t h = le32(fi + 492);
+            CHECK(h >= 2 && h < clusters + 2);
+        }
+        CHECK(fat_delete("/mix/REWRITE.BIN") == 0);
+        free(rw);
     }
 
     /* another writer at the ticks of a write that gives the CPU back: no
