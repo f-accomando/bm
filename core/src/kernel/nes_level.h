@@ -1,14 +1,16 @@
 /*
- * nes_level.h - SMB1 Metatile & Area Decoder for Native ARM Bare-Metal
+ * nes_level.h - Authentic SMB1 Metatile & AreaParser Decoder (Native ARM)
  *
  * Didactic note:
  *   SMB1's playfield below the 32-pixel status bar is 13 metatile rows tall
- *   (13 * 16 = 208 pixels, rows 0..12). Each metatile is a 16x16 block made of
- *   four 8x8 CHR tiles and one 2-bit background palette index (0..3).
+ *   (rows 0..12 = 208 pixels). Each metatile is an 8-bit SMB1 ID (0x00..0xFF):
+ *     - Bits 7..6: Background palette index (0..3)
+ *     - Bits 5..0: Index into smb_metatile_gfx[pal][idx] (4 CHR 8x8 tiles)
  *
- *   Instead of scrolling a huge static nametable, we decode the ~100-byte
- *   compressed area data into `grid[NES_LEVEL_ROWS][NES_LEVEL_MAX_COLS]` and
- *   stream 1 column at a time into NativePPU's 2-screen nametable ring!
+ *   We store the exact 8-bit metatile ID in `grid[row][col]` for 1:1 visual
+ *   fidelity with super_mario_bros.nes, and a parallel `meta[row][col]` tag
+ *   for interactive gameplay behavior (?-block contents, coins, enterable
+ *   pipes, flagpole, castle axe, etc.).
  */
 
 #ifndef NES_LEVEL_H
@@ -18,57 +20,101 @@
 #include "nes_ppu.h"
 
 #define NES_LEVEL_ROWS     13
-#define NES_LEVEL_MAX_COLS 224  /* 14 pages * 16 metatiles = 3584 pixels */
+#define NES_LEVEL_MAX_COLS 256  /* Up to 16 pages * 16 metatiles = 4096 px */
 
-/* Logical metatile IDs used by our level grid & collision system */
+/* Authentic SMB1 8-bit Metatile IDs (matching MetatileGraphics $8B10..$8CA4) */
+#define MT_SMB_EMPTY          0x00  /* Sky / passable (pal 0) */
+#define MT_SMB_BLACK          0x01  /* Black blank (pal 0) */
+#define MT_SMB_BUSH_L         0x02  /* Bush left (pal 0) */
+#define MT_SMB_BUSH_M         0x03  /* Bush mid (pal 0) */
+#define MT_SMB_BUSH_R         0x04  /* Bush right (pal 0) */
+#define MT_SMB_HILL_L         0x05  /* Hill left slope (pal 0) */
+#define MT_SMB_HILL_FILL_L    0x06  /* Hill fill / inner (pal 0) */
+#define MT_SMB_HILL_TOP       0x07  /* Hill peak (pal 0) */
+#define MT_SMB_HILL_R         0x08  /* Hill right slope (pal 0) */
+#define MT_SMB_HILL_FILL_R    0x09  /* Hill fill dot (pal 0) */
+#define MT_SMB_HILL_SOLID     0x0A  /* Hill solid green (pal 0) */
+#define MT_SMB_PIPE_TOP_L     0x10  /* Vertical pipe top-left (pal 0) */
+#define MT_SMB_PIPE_TOP_R     0x11  /* Vertical pipe top-right (pal 0) */
+#define MT_SMB_PIPE_SHAFT_L   0x14  /* Vertical pipe shaft-left (pal 0) */
+#define MT_SMB_PIPE_SHAFT_R   0x15  /* Vertical pipe shaft-right (pal 0) */
+#define MT_SMB_MUSH_L         0x16  /* Mushroom / tree platform L (pal 0) */
+#define MT_SMB_MUSH_M         0x17  /* Mushroom / tree platform M (pal 0) */
+#define MT_SMB_MUSH_R         0x18  /* Mushroom / tree platform R (pal 0) */
+#define MT_SMB_CANNON_TOP     0x19  /* Bullet Bill cannon top (pal 0) */
+#define MT_SMB_CANNON_MID     0x1A  /* Bullet Bill cannon mid (pal 0) */
+#define MT_SMB_CANNON_BASE    0x1B  /* Bullet Bill cannon base (pal 0) */
+#define MT_SMB_SIDE_PIPE_L    0x1C  /* Sideways / castle pipe (pal 0) */
+#define MT_SMB_SIDE_PIPE_R    0x1D
+#define MT_SMB_FLAGPOLE_TOP   0x24  /* Flagpole finial (pal 0) */
+#define MT_SMB_FLAGPOLE_SHAFT 0x25  /* Flagpole shaft (pal 0) */
+#define MT_SMB_TREE_TRUNK     0x4E  /* Tree / mushroom stem (pal 1) */
+#define MT_SMB_CASTLE_TOP     0x45  /* Castle battlement (pal 1) */
+#define MT_SMB_CASTLE_WIN_L   0x46  /* Castle window L (pal 1) */
+#define MT_SMB_CASTLE_BRICK   0x47  /* Castle solid brick (pal 1) */
+#define MT_SMB_CASTLE_WIN_R   0x48  /* Castle window R (pal 1) */
+#define MT_SMB_CASTLE_DOOR_T  0x4A  /* Castle door arch (pal 1) */
+#define MT_SMB_CASTLE_DOOR_B  0x4B  /* Castle door black (pal 1) */
+#define MT_SMB_CORAL          0x4D  /* Underwater coral (pal 1) */
+#define MT_SMB_BRICK          0x51  /* Breakable / bumpable brick (pal 1) */
+#define MT_SMB_UG_BRICK       0x52  /* Underground/castle solid brick (pal 1) */
+#define MT_SMB_GROUND         0x54  /* Ground block (pal 1) */
+#define MT_SMB_SOLID_BLOCK    0x61  /* Staircase / hard block (pal 1) */
+#define MT_SMB_BRIDGE         0x62  /* Castle / rope bridge (pal 1) */
+#define MT_SMB_CHAIN          0x63  /* Castle axe chain (pal 1) */
+#define MT_SMB_UG_FLOOR       0x69  /* Underwater floor (pal 1) */
+#define MT_SMB_CLOUD_TL       0x80  /* Cloud top-left (pal 2) */
+#define MT_SMB_CLOUD_TM       0x81  /* Cloud top-mid (pal 2) */
+#define MT_SMB_CLOUD_TR       0x82  /* Cloud top-right (pal 2) */
+#define MT_SMB_CLOUD_BL       0x83  /* Cloud bottom-left (pal 2) */
+#define MT_SMB_CLOUD_BM       0x84  /* Cloud bottom-mid (pal 2) */
+#define MT_SMB_CLOUD_BR       0x85  /* Cloud bottom-right (pal 2) */
+#define MT_SMB_WATER_TOP      0x86  /* Water surface waves (pal 2) */
+#define MT_SMB_WATER_BODY     0x87  /* Water body (pal 2) */
+#define MT_SMB_QBLOCK         0xC0  /* ? block (pal 3) */
+#define MT_SMB_COIN           0xC2  /* Collectible coin (pal 3) */
+#define MT_SMB_UW_COIN        0xC3  /* Underwater coin (pal 3) */
+#define MT_SMB_USED_BLOCK     0xC4  /* Used ?/brick block (pal 3) */
+#define MT_SMB_AXE            0xC5  /* Castle axe (pal 3) */
+
+/* Interactive gameplay tags stored in lvl->meta[row][col] */
 typedef enum {
-    MT_EMPTY = 0,       /* Sky / passable */
-    MT_GROUND,          /* Solid ground ($B4 B6 B5 B7) */
-    MT_BRICK,           /* Breakable brick ($45 47 45 47) */
-    MT_QBLOCK_COIN,     /* ? block with coin ($C6 C8 C7 C9) */
-    MT_QBLOCK_MUSH,     /* ? block with mushroom/flower */
-    MT_QBLOCK_USED,     /* Used ? block ($CA CC CB CD) */
-    MT_SOLID_BLOCK,     /* Staircase / hard block ($AB AC AD AE) */
-    MT_PIPE_TOP_L,      /* Pipe top-left ($86 8A) */
-    MT_PIPE_TOP_R,      /* Pipe top-right ($87 8B) */
-    MT_PIPE_SHAFT_L,    /* Pipe body-left ($88 8C) */
-    MT_PIPE_SHAFT_R,    /* Pipe body-right ($88 8C) */
-    MT_FLAGPOLE_TOP,    /* Flagpole finial */
-    MT_FLAGPOLE_SHAFT,  /* Flagpole pole */
-    MT_CASTLE_BRICK,    /* Castle wall */
-    MT_CASTLE_TOP,      /* Castle battlement */
-    MT_CASTLE_DOOR,     /* Castle door */
-    MT_CLOUD_TL,        /* Scenery: cloud top-left (non-solid) */
-    MT_CLOUD_TM,        /* Scenery: cloud top-mid */
-    MT_CLOUD_TR,        /* Scenery: cloud top-right */
-    MT_CLOUD_BL,        /* Scenery: cloud bottom-left */
-    MT_CLOUD_BM,        /* Scenery: cloud bottom-mid */
-    MT_CLOUD_BR,        /* Scenery: cloud bottom-right */
-    MT_BUSH_L,          /* Scenery: bush left */
-    MT_BUSH_M,          /* Scenery: bush mid */
-    MT_BUSH_R,          /* Scenery: bush right */
-    MT_BRIDGE,          /* Castle bridge */
-    MT_AXE,             /* Castle axe */
-    MT_COUNT
-} nes_metatile_id_t;
-
-typedef struct {
-    uint8_t tl, bl, tr, br; /* Column-major 8x8 CHR tile IDs (in BG table) */
-    uint8_t pal;            /* Background palette index (0..3) */
-    uint8_t solid;          /* 1 = blocks Mario/enemies, 0 = passable */
-} nes_metatile_def_t;
+    META_NONE = 0,
+    META_QBLOCK_COIN,
+    META_QBLOCK_MUSH,
+    META_HIDDEN_COIN,
+    META_HIDDEN_1UP,
+    META_BRICK,
+    META_BRICK_MUSH,
+    META_BRICK_STAR,
+    META_BRICK_10COIN,
+    META_BRICK_1UP,
+    META_COIN,
+    META_FLAGPOLE,
+    META_AXE,
+    META_PIPE_ENTER,
+    META_BRIDGE,
+    META_SPRING
+} nes_meta_tag_t;
 
 typedef enum {
-    AREA_OVERWORLD = 0,
-    AREA_UNDERGROUND,
-    AREA_UNDERWATER,
-    AREA_CASTLE
+    AREA_UNDERWATER = 0,
+    AREA_OVERWORLD  = 1,
+    AREA_UNDERGROUND = 2,
+    AREA_CASTLE     = 3
 } nes_area_type_t;
 
 typedef struct {
     uint8_t grid[NES_LEVEL_ROWS][NES_LEVEL_MAX_COLS];
+    uint8_t meta[NES_LEVEL_ROWS][NES_LEVEL_MAX_COLS];
     int     width_cols;     /* Total decoded width in 16px metatile columns */
-    uint8_t area_type;      /* nes_area_type_t */
+    uint8_t area_type;      /* nes_area_type_t (0=Water,1=Over,2=UG,3=Castle) */
+    uint8_t bg_color;       /* Header bits 0..2 */
+    uint8_t area_style;     /* Header bits 7..6 of byte 1 (0=norm,1=mush,2=cannon,3=cloud) */
+    uint8_t timer_setting;  /* Header bits 7..6 of byte 0 (0=0,1=400,2=300,3=200) */
+    int     start_row;      /* Initial player Y row from header */
+    int     axe_col;        /* Column of castle axe (-1 if none) */
+    int     flag_col;       /* Column of flagpole (-1 if none) */
 } nes_level_t;
 
 /* Decodes a compressed SMB1 area buffer (terminated by 0xFD) into `lvl`. */
@@ -81,7 +127,7 @@ void nes_level_stream_col(const nes_level_t *lvl, nes_ppu_t *ppu, int col);
 /* Returns 1 if metatile at (col, row) is solid for collision. */
 int nes_level_is_solid(const nes_level_t *lvl, int col, int row);
 
-/* Updates a single metatile in `lvl` (e.g., ?-block -> used, brick -> empty). */
-void nes_level_set_tile(nes_level_t *lvl, int col, int row, uint8_t mt);
+/* Updates a single metatile and its interactive tag in `lvl`. */
+void nes_level_set_tile(nes_level_t *lvl, int col, int row, uint8_t mt, uint8_t meta);
 
 #endif /* NES_LEVEL_H */
