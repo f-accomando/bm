@@ -49,8 +49,8 @@ void nes_entities_init_stage(nes_entity_mgr_t *mgr, const uint8_t *enemy_data,
             continue;
         }
         if ((b0 & 0x0F) == 0x0E) {
-            /* 3-byte sub-area / pipe warp pointer: skip 2 payload bytes */
-            if (*p != 0xFF) p++;
+            /* 3-byte sub-area / pipe warp pointer: byte 1 bit 7 advances page! */
+            if (*p != 0xFF) { if ((*p++) & 0x80) page++; }
             if (*p != 0xFF) p++;
             continue;
         }

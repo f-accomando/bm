@@ -233,9 +233,22 @@ void nes_ppu_render_frame(const nes_ppu_t *ppu, uint16_t *out_rgb565)
     }
 }
 
+static inline uint16_t blend565(uint16_t a, uint16_t b, uint32_t w_b)
+{
+    /* w_b in 0..256: linear blend of two RGB565 pixels for smooth non-integer scaling */
+    uint32_t w_a = 256u - w_b;
+    uint32_t r = (((a >> 11) & 0x1Fu) * w_a + ((b >> 11) & 0x1Fu) * w_b) >> 8;
+    uint32_t g = (((a >> 5)  & 0x3Fu) * w_a + ((b >> 5)  & 0x3Fu) * w_b) >> 8;
+    uint32_t bl = ((a & 0x1Fu) * w_a + (b & 0x1Fu) * w_b) >> 8;
+    return (uint16_t)((r << 11) | (g << 5) | bl);
+}
+
 /*
  * Helper: upscale and center a 256x240 RGB565 buffer onto bm's framebuffer
- * preserving the exact 256:240 (16:15) NES aspect ratio (nearest-neighbor).
+ * preserving the exact 256:240 aspect ratio.
+ *   - Uses exact integer nearest-neighbor when fb->height is a multiple of 240.
+ *   - Uses 16.16 fixed-point bilinear filtering on fractional heights (e.g. 360p)
+ *     so pixels are never misaligned or uneven.
  */
 static void blit_scaled_to_fb(framebuffer_t *fb, const uint16_t *src,
                               int src_w, int src_h)
@@ -250,27 +263,62 @@ static void blit_scaled_to_fb(framebuffer_t *fb, const uint16_t *src,
 
     int dst_x = ((int)fb->width - dst_w) / 2;
     int dst_y = ((int)fb->height - dst_h) / 2;
-
-    static int x_map[2048];
     int clamp_w = (dst_w > 2048) ? 2048 : dst_w;
+
+    static int x_idx[2048];
+    static uint16_t x_frac[2048];
+    static uint16_t row_tmp[2048];
+
+    int exact_int = (dst_h % src_h == 0) && (dst_w % src_w == 0);
+    if (exact_int) {
+        for (int dx = 0; dx < clamp_w; dx++) {
+            x_idx[dx] = (dx * src_w) / dst_w;
+        }
+        for (int dy = 0; dy < dst_h; dy++) {
+            int sy = (dy * src_h) / dst_h;
+            const uint16_t *srow = &src[sy * src_w];
+            int fy = dst_y + dy;
+            if (fb->depth == 16) {
+                uint16_t *drow = (uint16_t *)(fb->base + (uint32_t)fy * fb->pitch) + dst_x;
+                for (int dx = 0; dx < clamp_w; dx++) drow[dx] = srow[x_idx[dx]];
+            } else {
+                uint32_t *drow = (uint32_t *)(fb->base + (uint32_t)fy * fb->pitch) + dst_x;
+                for (int dx = 0; dx < clamp_w; dx++) drow[dx] = rgb565_to_fb32(fb, srow[x_idx[dx]]);
+            }
+        }
+        return;
+    }
+
+    uint32_t step_x = ((uint32_t)(src_w - 1) << 16) / (uint32_t)(dst_w > 1 ? dst_w - 1 : 1);
+    uint32_t step_y = ((uint32_t)(src_h - 1) << 16) / (uint32_t)(dst_h > 1 ? dst_h - 1 : 1);
     for (int dx = 0; dx < clamp_w; dx++) {
-        x_map[dx] = (dx * src_w) / dst_w;
+        uint32_t fx = (uint32_t)dx * step_x;
+        int ix = (int)(fx >> 16);
+        if (ix >= src_w - 1) { ix = src_w - 2; x_frac[dx] = 256; }
+        else x_frac[dx] = (uint16_t)((fx >> 8) & 0xFFu);
+        x_idx[dx] = ix;
     }
 
     for (int dy = 0; dy < dst_h; dy++) {
-        int sy = (dy * src_h) / dst_h;
-        const uint16_t *srow = &src[sy * src_w];
+        uint32_t fy_fp = (uint32_t)dy * step_y;
+        int iy = (int)(fy_fp >> 16);
+        uint32_t vy = (fy_fp >> 8) & 0xFFu;
+        if (iy >= src_h - 1) { iy = src_h - 2; vy = 256; }
+        const uint16_t *r0 = &src[iy * src_w];
+        const uint16_t *r1 = &src[(iy + 1) * src_w];
+        for (int dx = 0; dx < clamp_w; dx++) {
+            int ix = x_idx[dx];
+            uint16_t p0 = blend565(r0[ix], r0[ix + 1], x_frac[dx]);
+            uint16_t p1 = blend565(r1[ix], r1[ix + 1], x_frac[dx]);
+            row_tmp[dx] = blend565(p0, p1, vy);
+        }
         int fy = dst_y + dy;
         if (fb->depth == 16) {
             uint16_t *drow = (uint16_t *)(fb->base + (uint32_t)fy * fb->pitch) + dst_x;
-            for (int dx = 0; dx < clamp_w; dx++) {
-                drow[dx] = srow[x_map[dx]];
-            }
+            for (int dx = 0; dx < clamp_w; dx++) drow[dx] = row_tmp[dx];
         } else {
             uint32_t *drow = (uint32_t *)(fb->base + (uint32_t)fy * fb->pitch) + dst_x;
-            for (int dx = 0; dx < clamp_w; dx++) {
-                drow[dx] = rgb565_to_fb32(fb, srow[x_map[dx]]);
-            }
+            for (int dx = 0; dx < clamp_w; dx++) drow[dx] = rgb565_to_fb32(fb, row_tmp[dx]);
         }
     }
 }
@@ -490,6 +538,10 @@ void nes_ppu_demo(framebuffer_t *fb)
     hud_update(&ppu, score, coins, 1, 1, timer_sec, lives);
     draw_title_screen(&ppu, top_score);
 
+    /* Drain any leftover keypress (e.g. Enter/A used to launch from Games menu) */
+    while (input_remote_getc() >= 0) {}
+    int title_armed = 0;
+
     /* Serial remote input state (holds direction for a few frames per keypress) */
     int remote_dir = 0;
     int remote_hold = 0;
@@ -513,39 +565,46 @@ void nes_ppu_demo(framebuffer_t *fb)
         int next_stage = 0;
         int shoot_fire = (btn & HID_B) != 0;
         int enter_pipe = (btn & HID_DOWN) != 0;
-        int any_action = (btn & (HID_A | HID_B | HID_START | HID_LEFT | HID_RIGHT | HID_UP)) != 0;
+        int start_pressed = 0;
+        int any_action = (btn & (HID_A | HID_B | HID_START)) != 0;
         while ((ch = input_remote_getc()) >= 0) {
             if (ch == 'q' || ch == 'Q' || ch == 0x1B) { quit = 1; break; }
-            if (ch == 'a' || ch == 'A') { remote_dir = -1; remote_hold = 12; any_action = 1; }
-            if (ch == 'd' || ch == 'D') { remote_dir =  1; remote_hold = 12; any_action = 1; }
-            if (ch == 'w' || ch == 'W' || ch == ' ') { jump = 1; any_action = 1; }
+            if (ch == 'a' || ch == 'A') { remote_dir = -1; remote_hold = 12; }
+            if (ch == 'd' || ch == 'D') { remote_dir =  1; remote_hold = 12; }
+            if (ch == 'w' || ch == 'W' || ch == ' ') { jump = 1; start_pressed = 1; }
             if (ch == 's' || ch == 'S') { enter_pipe = 1; }
-            if (ch == 'f' || ch == 'F') { shoot_fire = 1; any_action = 1; }
-            if (ch == '\r' || ch == '\n') any_action = 1;
+            if (ch == 'f' || ch == 'F') { shoot_fire = 1; }
+            if (ch == '\r' || ch == '\n') start_pressed = 1;
             if (ch == 'n' || ch == 'N') next_stage = 1;
         }
         if (quit) break;
 
         if (game_state == 0) {
-            /* Title Screen: toggle 1P/2P with Down/S, start with Space/Enter/A/Start */
+            /* Title Screen: wait until launch button is released (title_armed) before accepting Start */
             static uint32_t prev_btn = 0;
             uint32_t edge = btn & ~prev_btn;
             prev_btn = btn;
-            if ((edge & (HID_DOWN | HID_UP)) || enter_pipe) {
-                menu_sel ^= 1;
-            }
-            if (any_action || next_stage) {
-                if (score > top_score) top_score = score;
-                game_state = 1;
-                nes_asm_clear_oam(ppu.oam, 64);
-                for (int c = 0; c < 18; c++) nes_level_stream_col(&lvl, &ppu, c);
+            if (!title_armed) {
+                if (frame >= 10 && (btn & (HID_A | HID_B | HID_START)) == 0 && !start_pressed) {
+                    title_armed = 1;
+                }
+            } else {
+                if ((edge & (HID_DOWN | HID_UP)) || enter_pipe) {
+                    menu_sel ^= 1;
+                }
+                if ((edge & (HID_A | HID_START)) || start_pressed || next_stage) {
+                    if (score > top_score) top_score = score;
+                    game_state = 1;
+                    nes_asm_clear_oam(ppu.oam, 64);
+                    for (int c = 0; c < 18; c++) nes_level_stream_col(&lvl, &ppu, c);
+                }
             }
         } else if (game_state == 2) {
             /* Game Over: wait for keypress to return to Title Screen */
-            if (any_action) {
+            if (any_action || start_pressed) {
                 if (score > top_score) top_score = score;
                 lives = 3; score = 0; coins = 0; is_big = 0;
-                stage_idx = 0; game_state = 0;
+                stage_idx = 0; game_state = 0; title_armed = 0;
                 cur_atype = load_stage(stage_idx, &lvl, &ppu, &ents, &last_streamed_col, &timer_sec);
                 music_step = 0; music_timer = 1;
                 max_scroll_x = (lvl.width_cols * 16) - NES_SCREEN_W;
