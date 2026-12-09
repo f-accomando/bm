@@ -129,6 +129,8 @@ static void upload(uint16_t addr, const uint8_t *b, int n)
     CHECK("jump echo", spc_port_read(0) == (uint8_t)(n + 1));   /* the game waits for it before it goes on */
 }
 
+extern uint8_t *spc_ram_ptr(void);
+
 static void spc_tests(void)
 {
     static const uint8_t p1[] = { 0xE8,0x07, 0x8D,0x06, 0xCF, 0xC4,0xF4, 0x8D,0x00, 0xE8,0x64, 0xCD,0x07, 0x9E,
@@ -153,9 +155,25 @@ static void spc_tests(void)
     upload(0x500, p4, sizeof p4);
     spc_run(200);
     CHECK("boot ROM again", spc_port_read(0) == 0xAA && spc_port_read(1) == 0xBB);
+    /* Re-entry upload: rewriting a stale index (ipl_expect - 1) is ignored, and a jump followed immediately by a port 1 write starts execution. */
+    spc_port_write(2, 0x00); spc_port_write(3, 0x06);
+    spc_port_write(1, 1); spc_port_write(0, 0xCC);
+    CHECK("re-entry kick echo", spc_port_read(0) == 0xCC);
+    spc_port_write(1, 0x2F); spc_port_write(0, 0);
+    CHECK("re-entry byte 0 echo", spc_port_read(0) == 0);
+    spc_port_write(1, 0xFE); spc_port_write(0, 1);
+    CHECK("re-entry byte 1 echo", spc_port_read(0) == 1);
+    spc_port_write(1, 0x99); spc_port_write(0, 1);
+    CHECK("stale index ignored echo", spc_port_read(0) == 1);
+    CHECK("stale index keeps RAM", spc_ram_ptr()[0x601] == 0xFE);
+    spc_port_write(2, 0x00); spc_port_write(3, 0x06);
+    spc_port_write(1, 0); spc_port_write(0, 3);
+    spc_port_write(1, 0x55);
+    int run = 0, halt = 0; uint16_t pc = 0;
+    spc_info(&run, &halt, &pc);
+    CHECK("jump followed by port 1 write starts running", run == 1 && pc == 0x0600);
+    CHECK("jump echo kept after port 1 write", spc_port_read(0) == 3);
 }
-
-extern uint8_t *spc_ram_ptr(void);
 
 /* the DSP: a looping square-wave sample plays on voice 0 and comes out of the ring as sound that changes sign */
 static void dsp_tests(void)
@@ -417,6 +435,79 @@ static void upload_lead_tests(void)
     printf("  upload frames: %d\n", f);
 }
 
+static void upload_lead_write_seq_tests(void)
+{
+    /* Wait for $F4==1 and echo 1, then wait for $F4==2 and echo 2: tests that consecutive writes to $2140 in one frame are both seen. */
+    static const uint8_t spc_prog[] = {
+        0xE4,0xF4, 0x68,0x01, 0xD0,0xFA, 0xC4,0xF4,
+        0xE4,0xF4, 0x68,0x02, 0xD0,0xFA, 0xC4,0xF4,
+        0x2F,0xFE
+    };
+    static const uint8_t code[] = {
+        0xAD,0x40,0x21, 0xC9,0xAA, 0xD0,0xF9,                   /* w1: LDA $2140; CMP #$AA; BNE w1 */
+        0xA9,0x00, 0x8D,0x42,0x21, 0xA9,0x02, 0x8D,0x43,0x21,   /* $0200 */
+        0xA9,0x01, 0x8D,0x41,0x21, 0xA9,0xCC, 0x8D,0x40,0x21,   /* kick $CC */
+        0xCD,0x40,0x21, 0xD0,0xFB,
+        0xA2,0x00,
+        0xBD,0x00,0x81, 0x8D,0x41,0x21, 0x8E,0x40,0x21,
+        0xEC,0x40,0x21, 0xD0,0xFB,
+        0xE8, 0xE0,0x12, 0xD0,0xED,                             /* 18 bytes */
+        0xA9,0x00, 0x8D,0x41,0x21, 0xE8, 0xE8, 0x8E,0x40,0x21,   /* jump to $0200 */
+        0xEC,0x40,0x21, 0xD0,0xFB,
+        0xA5,0x01, 0xF0,0xFC,                                   /* w0: LDA $01; BEQ w0 */
+        0xA9,0x01, 0x8D,0x40,0x21,                             /* write #1 to $2140 */
+        0xA2,0x1E, 0xCA, 0xD0,0xFD,                             /* ~150 CPU cycles */
+        0xA9,0x02, 0x8D,0x40,0x21,                             /* write #2 to $2140 */
+        0xAD,0x40,0x21, 0xC9,0x02, 0xD0,0xF9,                   /* poll $2140 == 2 */
+        0xA9,0x01, 0x85,0x00, 0x80,0xFE                         /* $00 = 1; BRA * */
+    };
+    static uint8_t rom[0x8000];
+    memset(rom, 0, sizeof rom);
+    memcpy(rom, code, sizeof code);
+    memcpy(rom + 0x100, spc_prog, sizeof spc_prog);
+    rom[0x7FFC] = 0x00; rom[0x7FFD] = 0x80;
+    snes_load(rom, sizeof rom, NULL);
+    float out[2] = { 0, 0 };
+    snes_audio_mix(out, 1, 1.0f);
+    int16_t smp[2];
+    for (int k = 0; k < 30; k++) {
+        snes_frame(0, 0, 0);
+        for (int got = 0; got < 800 && snes_dsp_pop(smp); got++) {}
+    }
+    S.wram[1] = 1;
+    snes_frame(0, 0, 0);
+    CHECK("consecutive $2140 writes in one frame with < 64 port accesses drop spc_lead", S.wram[0] == 1);
+}
+
+static void htime_edge_tests(void)
+{
+    static const uint8_t main_code[] = {
+        0xA9, 0x53, 0x8D, 0x07, 0x42,   /* HTIME low = $53 (339) */
+        0xA9, 0x01, 0x8D, 0x08, 0x42,   /* HTIME high = 1 */
+        0xA9, 0x10, 0x8D, 0x00, 0x42,   /* H-IRQ enable */
+        0x58,                           /* CLI */
+        0xCB,                           /* WAI */
+        0xEE, 0x00, 0x00,               /* INC $0000 */
+        0xD0, 0xFA,                     /* BNE WAI */
+        0xEE, 0x01, 0x00,               /* INC $0001 */
+        0x80, 0xF5                      /* BRA WAI */
+    };
+    static const uint8_t irq_code[] = {
+        0xAD, 0x11, 0x42,               /* LDA $4211 */
+        0x40                            /* RTI */
+    };
+    static uint8_t rom[0x8000];
+    memset(rom, 0, sizeof rom);
+    memcpy(rom, main_code, sizeof main_code);
+    memcpy(rom + 0x100, irq_code, sizeof irq_code);
+    rom[0x7FFC] = 0x00; rom[0x7FFD] = 0x80;
+    rom[0x7FFE] = 0x00; rom[0x7FFF] = 0x81;
+    snes_load(rom, sizeof rom, NULL);
+    for (int f = 0; f < 2; f++) snes_frame(0, 0, 0);
+    int wakes = S.wram[0] + 256 * S.wram[1];
+    CHECK("HTIME = 339 with WAI wakes CPU every scanline", wakes >= 520);
+}
+
 static void oamaddr_reload_tests(void)
 {
     static uint8_t rom[0x8000];
@@ -445,10 +536,12 @@ int main(void)
     timing_tests();
     vcounter_tests();
     htime_rewrite_tests();
+    htime_edge_tests();
     pad_latency_tests();
     manual_pad_tests();
     audio_lead_tests();
     upload_lead_tests();
+    upload_lead_write_seq_tests();
     oamaddr_reload_tests();
     cpu_tests();
     spc_tests();

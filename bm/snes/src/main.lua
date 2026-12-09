@@ -341,6 +341,9 @@ function menu_top() return math.max(4, math.min(SCREEN_H // 2 - 70, SCREEN_H - 2
 local log_on = true                                -- the menu item "Log" switches it
 local lg = { t0 = nil, f0 = 0, drw = 0, umax = 0, dmax = 0, gap = 0, late = 0, last = nil, usum = 0, dsum = 0 }
 local function log_reset(now) lg.t0 = now; lg.f0 = frames; lg.drw = 0; lg.umax = 0; lg.dmax = 0; lg.gap = 0; lg.late = 0; lg.usum = 0; lg.dsum = 0 end
+local function is_black(d)
+  return d and d.inidisp and (d.inidisp & 0x80 ~= 0 or (d.inidisp & 0x0F) == 0)
+end
 function log_draw(dm)
   local now = time()
   if not lg.t0 then log_reset(now) end
@@ -360,9 +363,15 @@ function log_draw(dm)
       local m, tm, ts = string.match((d2 and d2.regs) or "", "mode (%d) obsel %x+ tm (%x+) ts (%x+)")
       if m then scene = "m" .. m .. "/" .. tm .. "/" .. ts end
     end
-    log(string.format("snes t=%.1f upd=%d drw=%d fps=%d pic=1/%d umax=%.1f uavg=%.1f dmax=%.1f davg=%.1f gap=%.0f late=%d lua=%.0f mode=%s rom=%s scn=%s | %s | %s",
+    local blk = ""
+    if frames > 180 and is_black(d2) then
+      local st = (d2.wai and " WAI" or "") .. (d2.stp and " STP" or "")
+      blk = string.format(" pc=%06X%s inidisp=%02X spc=%s@%04X ports=[%s]",
+        d2.pc or 0, st, d2.inidisp, d2.spc or "-", d2.spc_pc or 0, d2.ports or "")
+    end
+    log(string.format("snes t=%.1f upd=%d drw=%d fps=%d pic=1/%d umax=%.1f uavg=%.1f dmax=%.1f davg=%.1f gap=%.0f late=%d lua=%.0f mode=%s rom=%s scn=%s | %s | %s%s",
       now, frames - lg.f0, lg.drw, stat(2), every, lg.umax, lg.usum / n, lg.dmax, lg.dsum / math.max(1, lg.drw), lg.gap, lg.late, stat(1), mode, rom_name, scene,
-      d2 and d2.us or "-", d2 and d2.us_ppu or "-"))
+      d2 and d2.us or "-", d2 and d2.us_ppu or "-", blk))
     log_reset(now)
   end
 end
@@ -577,6 +586,29 @@ local function list_footer()
   end
 end
 
+local function update_dbg()
+  -- the machine's debug table is big (strings, the sprite table): the test build takes it at every picture, the cart twice a second, for the message of a screen that stays off
+  dbg_n = dbg_n + 1
+  if AUTO or dbg_n % 30 == 0 then
+    dbg = snes_debug(AUTO and 0xCFC0 or nil)
+    local pu = dbg and dbg.us and string.match(dbg.us, "ppu (%d+)")
+    if pu then ppu_hi = math.max(tonumber(pu), ppu_hi * 0.99) end       -- a light scene does not make the next heavy one a surprise
+  end
+end
+
+local function draw_black_banner(d)
+  if is_black(d) and frames > 180 and not AUTO and show_fps then      -- a game that keeps the screen off: say why (only with "FPS: on")
+    local io = {}
+    for i = 1, 6 do io[i] = string.format("%04X", d.io[i]) end
+    print(string.format("screen off: PC %06X%s%s  nmi %02X  sound %s %04X", d.pc, d.wai and " WAI" or "",
+      d.stp and " STP" or "", d.nmi, d.spc, d.spc_pc), 4, SCREEN_H - 32, 0xFF8040)
+    print("reads: " .. table.concat(io, " ") .. "  " .. snes_info().mapping .. " " .. snes_info().title, 4,
+      SCREEN_H - 16, 0xFF8040)
+    print("cpu " .. d.cpu_code .. "  spc " .. d.spc_code, 4, SCREEN_H - 48, 0xFF8040)
+    print("ports " .. d.ports, 4, SCREEN_H - 64, 0xFF8040)
+  end
+end
+
 function _draw()
   if state == "browse" then
     cls(0x101820)
@@ -619,8 +651,10 @@ function _draw()
     rectfill(0, 0, SCREEN_W, SCREEN_H, 0)
     if not GPU_EMPTY then sspr(0, 0, 256, lines, dx, dy, false, false, gpu_zoom) end
     if state == "run" then win_dr = win_dr + 1 end
+    update_dbg()
     if log_on and state == "run" then log_draw(0) end
     if MINI then print(string.format("%.0f fps  %.1f upd/s  pic 1/%d  x%d  gpu %.0f  frame %.0f ms  job %.0f ms  wait %.0f ms", stat(2), last_ups, every, gpu_zoom, stat(9), stat(1), stat(16), stat(18)), 4, 4, 0x00FF00) end
+    draw_black_banner(dbg)
     if state == "menu" then
       rectfill(SCREEN_W // 2 - 110, menu_top(), 220, 276, 0x101820)
       local items = { "Resume", "Reset", show_fps and "FPS: on" or "FPS: off", mode_label(), filter_label(), kb_player and "Keyboard as player: on" or "Keyboard as player: off", "Export sprites to /docs", log_on and "Log: on" or "Log: off", launched and "Back to the menu" or "Back to the list" }
@@ -660,24 +694,9 @@ function _draw()
   draw_ms = { (t1 - t0) * 1000, (time() - t1) * 1000 }
   if state == "run" then win_dr = win_dr + 1; win_d = win_d + draw_ms[1] + draw_ms[2] end
   if state ~= "run" then lg.last = nil; lg.t0 = nil elseif log_on then log_draw(draw_ms[1] + draw_ms[2]) end
-  -- the machine's debug table is big (strings, the sprite table): the test build takes it at every picture, the cart twice a second, for the message of a screen that stays off
-  dbg_n = dbg_n + 1
-  if AUTO or dbg_n % 30 == 0 then
-    dbg = snes_debug(AUTO and 0xCFC0 or nil)
-    local pu = dbg and dbg.us and string.match(dbg.us, "ppu (%d+)")
-    if pu then ppu_hi = math.max(tonumber(pu), ppu_hi * 0.99) end       -- a light scene does not make the next heavy one a surprise
-  end
+  update_dbg()
   local d = dbg
-  if d and d.inidisp & 0x80 ~= 0 and frames > 180 and not AUTO and show_fps then      -- a game that keeps the screen off: say why (only with "FPS: on")
-    local io = {}
-    for i = 1, 6 do io[i] = string.format("%04X", d.io[i]) end
-    print(string.format("screen off: PC %06X%s%s  nmi %02X  sound %s %04X", d.pc, d.wai and " WAI" or "",
-      d.stp and " STP" or "", d.nmi, d.spc, d.spc_pc), 4, SCREEN_H - 32, 0xFF8040)
-    print("reads: " .. table.concat(io, " ") .. "  " .. snes_info().mapping .. " " .. snes_info().title, 4,
-      SCREEN_H - 16, 0xFF8040)
-    print("cpu " .. d.cpu_code .. "  spc " .. d.spc_code, 4, SCREEN_H - 48, 0xFF8040)
-    print("ports " .. d.ports, 4, SCREEN_H - 64, 0xFF8040)
-  end
+  draw_black_banner(d)
   if AUTO then                                           -- the test build: the mean cost of the parts over the same game frames (600 to 3200), to compare two kernels
     local f, p, sp = string.match(d.us, "us frame (%d+) ppu (%d+) spc (%d+)")
     if f and d.frames >= 600 and d.frames < 3300 then

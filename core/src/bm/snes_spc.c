@@ -26,7 +26,7 @@ static uint8_t ctl, dspaddr;
 static uint8_t tgt[3], tout[3];
 static unsigned tstage[3];
 static int tenable[3];
-static unsigned acc16, acc128;
+static unsigned acc16, acc128, dsp_acc;
 static int running, halted;
 static int ipl_state, ipl_expect, ipl_pending;
 static uint16_t ipl_dest;
@@ -409,6 +409,7 @@ static void ipl_start(void)
     running = 0;
     ipl_state = 0;
     ipl_pending = 0;
+    rSP = 0xEF;
     apu_out[0] = 0xAA; apu_out[1] = 0xBB; apu_out[2] = 0; apu_out[3] = 0;
 }
 
@@ -422,7 +423,7 @@ void spc_reset(void)
     dsp_reset();
     memset(tgt, 0, sizeof tgt); memset(tout, 0, sizeof tout);
     memset(tstage, 0, sizeof tstage); memset(tenable, 0, sizeof tenable);
-    acc16 = acc128 = 0;
+    acc16 = acc128 = 0; dsp_acc = 0;
     rA = rX = rY = 0; rSP = 0xEF;
     setP(0);
     ipl_start();
@@ -445,6 +446,8 @@ static void ipl_sync(void)
         ram[ipl_dest++] = apu_in[1];
         apu_out[0] = v;
         ipl_expect = (ipl_expect + 1) & 255;
+    } else if (((ipl_expect - v) & 0xFFu) < 0x80u) {
+        return;
     } else if (apu_in[1] == 0) {
         apu_out[0] = v;                             /* the boot ROM echoes the command before the jump too */
         rPC = addr; running = 1; halted = 0;
@@ -461,6 +464,8 @@ void spc_port_write(int n, uint8_t v)
     trace(1, n, v);
     if (!running) {
         if (n != 1) ipl_sync();
+        else if (ipl_pending && ipl_state == 1 && apu_in[1] == 0 && v != 0 && ((ipl_expect - apu_in[0]) & 0xFFu) >= 0x80u)
+            ipl_sync();
         apu_in[n] = v;
         if (n == 0) ipl_pending = 1;
         return;
@@ -477,7 +482,6 @@ uint8_t spc_port_read(int n)
 
 int spc_run(int cycles)
 {
-    static unsigned dsp_acc;
     if (!running) ipl_sync();
     int n = 0;
     if (running && !halted) {

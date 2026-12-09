@@ -22,6 +22,7 @@ static void cpu_reg_write(uint16_t o, uint8_t v);
 #define SPC_LAG_LINES 16
 #define PORT_BUSY 64                            /* port accesses in a frame above which the sound runs with no lead (see snes_frame_break) */
 static int32_t spc_done;                        /* sound cycles run in this frame (the last instruction may go a little over the target) */
+static int32_t spc_lead;                        /* sound cycles run ahead of the CPU clock (see snes_frame_break) */
 static uint32_t acc_spc, acc_spc_m[3], n_spc_sync;       /* the time and the cache misses of the sound CPU in this frame, timed frames only (see snes_frame) */
 static void (*meter_fn)(uint32_t *);
 static void (*meter_ev_fn)(int);
@@ -44,9 +45,22 @@ static void spc_sync_pos(uint32_t pos)
     } else {
         spc_done += spc_run(target - spc_done);
     }
+    spc_lead = 0;
 }
 static uint32_t n_port, n_port_prev;          /* the CPU's accesses to the sound ports in this frame and in the last one */
-static void spc_sync(void) { n_port++; spc_sync_pos((uint32_t)S.line * LINE_CLK + (uint32_t)(snes_clk > 0 ? snes_clk : 0)); }
+static void spc_sync(void)
+{
+    n_port++;
+    const uint32_t pos = (uint32_t)S.line * LINE_CLK + (uint32_t)(snes_clk > 0 ? snes_clk : 0);
+    const int32_t target = (int32_t)((pos * 65u) / LINE_CLK);
+    if (spc_lead > 0 && spc_done > target) {
+        int32_t drop = spc_done - target;
+        if (drop > spc_lead) drop = spc_lead;
+        spc_done -= drop;
+        spc_lead -= drop;
+    }
+    spc_sync_pos(pos);
+}
 
 /* The Super FX runs lazily like the sound CPU: while it runs, the CPU is not stopped every quarter of a line to let it catch up (each switch pushes the
  * code of the one out of the instruction cache of the other). It is brought up to the CPU's time when the CPU touches it: a register of the Super FX
@@ -753,7 +767,7 @@ void snes_reset(void)
     if (!S.rom) return;
     snes_bus_reset();
     spc_reset();
-    snes_clk = 0; spc_done = 0; n_port = n_port_prev = 0; gsu_done = 0; dsp_done = 0;
+    snes_clk = 0; spc_done = 0; spc_lead = 0; n_port = n_port_prev = 0; gsu_done = 0; dsp_done = 0;
     cpu_reset();
 }
 
@@ -777,9 +791,12 @@ void snes_frame(uint16_t pad1, uint16_t pad2, int render) { snes_frame_break(pad
 static int irq_time(int L)
 {
     const int m = (S.nmitimen >> 4) & 3, vc = (L + 1) % 262;
-    if (m == 1) return (S.htime > 339 ? 339 : S.htime) * 4 + 14;
     if (m == 2 && vc == S.vtime) return 14;
-    if (m == 3 && vc == S.vtime) return (S.htime > 339 ? 339 : S.htime) * 4 + 14;
+    if (m == 1 || (m == 3 && vc == S.vtime)) {
+        if (S.htime > 339) return -1;
+        const int t = S.htime * 4 + 14;
+        return t < LINE_CLK ? t : LINE_CLK - 1;
+    }
     return -1;
 }
 
@@ -815,15 +832,17 @@ int snes_frame_break(uint16_t pad1, uint16_t pad2, int render, int brk)
     if (!resume) {
         n_port_prev = n_port; n_port = 0;
     }
-    if (!resume && n_port_prev > PORT_BUSY) {
-        if (spc_done > 0) spc_done = 0;
+    if (!resume && n_port_prev > 0) {
+        if (spc_lead > 0) { spc_done -= spc_lead; spc_lead = 0; }
     } else if (!resume) {
         const int q = snes_audio_queued();
         if (q >= 0 && q < 1066 && spc_done < 65 * 262 * 120) {
             int want = (1066 - q) * 32;                    /* sound cycles: 32 for each sample */
             if (want > 3 * 65 * 262) want = 3 * 65 * 262;      /* a frame that took 50 ms makes up its sound in one go */
             const uint32_t t0 = snes_now_us ? snes_now_us() : 0;
-            spc_done += spc_run(want);
+            const int adv = spc_run(want);
+            spc_done += adv;
+            spc_lead += adv;
             if (snes_now_us) { acc_spc += snes_now_us() - t0; n_spc_sync++; }      /* counted as sound time in the debug line */
         }
     }
@@ -916,6 +935,7 @@ int snes_frame_break(uint16_t pad1, uint16_t pad2, int render, int brk)
     if (S.sa1) sa1_frame_end();
     dsp_done -= 262 * LINE_CLK;
     spc_done -= 262 * 65;                                                // the next frame counts from here
+    if (spc_lead > spc_done) spc_lead = spc_done > 0 ? spc_done : 0;
     S.frames++;
     if (timed) {
         const uint32_t over = rc10 * 262 / 10;                 /* the reads in one part over the frame */
