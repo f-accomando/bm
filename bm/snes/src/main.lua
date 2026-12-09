@@ -587,17 +587,15 @@ function _draw()
     local y = 90
     rom_scroll()
     local last = math.min(#files, top + rom_rows() - 1)
-    local maxc = math.max(18, (SCREEN_W - 140) // 8)
+    local maxc = math.max(18, (SCREEN_W - 32) // 8)
     for i = top, last do
       local f = files[i]
       local c = (i == sel) and 0xFFFFFF or 0x90A0B0
       if i == sel then rectfill(10, y - 1, SCREEN_W - 20, 17, 0x304860) end
-      print(f.name:sub(1, maxc), 16, y, c)
-      print(string.format("%d KB", f.size // 1024), SCREEN_W - 120, y, c)
+      print(f.name:gsub("%.[^.]+$", ""):sub(1, maxc), 16, y, c)
       y = y + 18
     end
     if top > 1 then print("^", SCREEN_W - 20, 72, 0x8090A0) end
-    if last < #files then print("v " .. (#files - last) .. " more", SCREEN_W - 100, SCREEN_H - 56, 0x8090A0) end
     if msg then print(msg, 16, SCREEN_H - 72, 0xFF6060) end
     list_footer()
     return

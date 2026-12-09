@@ -139,12 +139,12 @@ function _draw()
     print(have_bios and "BIOS: found" or "BIOS: not found (a PS-EXE still runs without it)", 16, 72, have_bios and 0x60C060 or 0xFF8040)
     if #games == 0 then print("No game found (.cue .bin .iso .exe).", 16, 108, 0xFFFFFF) end
     local y = 100
+    local maxc = math.max(18, (SCREEN_W - 32) // 8)
     for i = 1, #games do
       local g = games[i]
       local c = (i == sel) and 0xFFFFFF or 0x90A0B0
       if i == sel then rectfill(10, y - 1, SCREEN_W - 20, 17, 0x304860) end
-      print(g.name:sub(1, 44), 16, y, c)
-      print(string.format("%d MB", g.size // 1048576), SCREEN_W - 120, y, c)
+      print(g.name:gsub("%.[^.]+$", ""):sub(1, maxc), 16, y, c)
       y = y + 18
       if y > SCREEN_H - 50 then break end
     end
