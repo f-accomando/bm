@@ -14,6 +14,7 @@
 #include "publish.h"
 #include "update.h"
 #include "menu_ui.h"
+#include "nes_ppu.h"
 #include "pointer.h"
 #include "bm/bm.h"
 #include "input.h"
@@ -540,9 +541,14 @@ static void draw(int sel, int top, int rows)
  * development tools (the SDK, then the tools of home.c), and Settings. For
  * Games and Dev `idx` gets what the tab shows: a cartridge index, or -1 - n
  * for tool n. */
+#define IDX_NESPPU (-100)
+
 static int tab_items(int tab, int *idx)
 {
     int n = lib_tab_items(tab == TAB_DEV, idx);
+    if (tab == TAB_GAMES && n < LIB_MAX + 16) {
+        idx[n++] = IDX_NESPPU;
+    }
     if (tab == TAB_DEV) {               /* the projects are not listed: the editors open them (Open) */
         for (int t = 0; t < home_tools() && n < LIB_MAX + 16; t++)
             idx[n++] = -1 - t;
@@ -575,7 +581,7 @@ static void cart_act(int row, int how, home_do_t *d)
 
 enum { ASK_NONE, ASK_SWITCH, ASK_PANEL, ASK_MARKET, ASK_OFFER, ASK_COMPAT, ASK_UPDATE_SUSPENDED };
 enum { GO_NONE, GO_PLAY, GO_SDK, GO_SOUND, GO_CODE, GO_STUDIO, GO_ANIMATOR, GO_MESH, GO_PIXEL, GO_TEXT, GO_UPLOAD,
-       GO_NETPLAY };
+       GO_NETPLAY, GO_NESPPU };
 
 #define DEPTH_MAX 4
 
@@ -716,6 +722,11 @@ static void cm_draw(cmenu_t *m)
             }
         }
         for (int i = 0; i < m->n && m->tab != TAB_MARKET && rplat < 0; i++) {
+            if (idx[i] == IDX_NESPPU) {
+                items[i] = (menu_item_t){ .title = "Super Mario (ARM)", .path = "",
+                                          .kind = "native" };
+                continue;
+            }
             if (idx[i] < 0) {
                 int t = -1 - idx[i];
                 items[i] = (menu_item_t){ .title = home_tool_title(t), .path = "",
@@ -1346,7 +1357,9 @@ static int cm_activate(cmenu_t *m)
         /* A plays the highlighted cover, also from the tab bar; if
          * another game is suspended, ask first */
         int i = m->gfx ? idx[m->tsel[m->tab]] : m->sel;
-        if (i < 0) {
+        if (i == IDX_NESPPU) {
+            m->go = GO_NESPPU;
+        } else if (i < 0) {
             home_tool_start(-1 - i, &m->d);
             if (m->d.what == HOME_MONITOR)
                 return 1;
@@ -1447,6 +1460,12 @@ static void cm_launch(cmenu_t *m)
         crumb("cartridge menu", NULL);
         m->depth = 0;
         rescan();
+        break;
+    case GO_NESPPU:
+        lib_suspend_close();
+        nes_ppu_demo(m->fb);
+        crumb("cartridge menu", NULL);
+        m->depth = 0;
         break;
     case GO_STUDIO:
     case GO_ANIMATOR:

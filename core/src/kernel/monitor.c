@@ -12,6 +12,7 @@
 #include "sysinfo.h"
 #include "syskeys.h"
 #include "testpattern.h"
+#include "nes_ppu.h"
 #include "drivers/fb.h"
 #include "gfx/console.h"
 #include "drivers/timer.h"
@@ -283,6 +284,16 @@ CMD(c_pattern)
     draw_test_pattern(fb);
     kprintf("test pattern shown, press any key\n");
     input_getc();
+    console_suspend(0);
+    return 0;
+}
+
+CMD(c_nesppu)
+{
+    framebuffer_t *fb = console_framebuffer();
+    kprintf("nesppu demo running (a/d move, w/space jump, q/Esc exit)\n");
+    console_suspend(1);
+    nes_ppu_demo(fb);
     console_suspend(0);
     return 0;
 }
@@ -818,6 +829,7 @@ static const mcmd_t commands[] = {
     { .name = "menu", .help = "cartridge menu, or PS on a pad", .fn = c_menu },
     { .name = "code", .args = "[FILE]", .help = "Shell Code editor/compiler/runner (.b, .c, .lua)", .fn = c_code, .path = 1 },
     { .name = "sdk", .help = "Shell SDK: make NES, SNES and bm cartridges", .fn = c_sdk },
+    { .name = "nesppu", .help = "Native NES PPU & ARMv6 ASM test", .fn = c_nesppu },
     { .name = "carts", .help = "the cartridges (SD: / and /bm)", .sub = carts_sub },
     { .name = "lua", .args = "[FILE | -e CODE]", .help = "Lua REPL (Esc, Ctrl-D, exit() return)", .fn = c_lua, .path = 1 },
     { .name = "upload", .help = "receive a cartridge over serial, play it", .fn = c_upload },

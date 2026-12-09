@@ -1,0 +1,220 @@
+/*
+ * nes_ppu_asm.S - ARM1176JZF-S (ARMv6 A32) Assembly Routines for Native NES Port
+ *
+ * Didactic note (6502 vs ARMv6):
+ *   - The NES 6502 is an 8-bit CPU with 3 general registers (A, X, Y) and no
+ *     hardware multiplier. Every 16-bit addition requires CLC + two ADC pairs.
+ *   - The Pi Zero W 1.1 (ARM1176JZF-S) is a 32-bit RISC CPU with 16 registers
+ *     (r0-r15), barrel shifter on ALU operands, and conditional execution on
+ *     almost every instruction (e.g. MOVGT = move only if signed greater-than).
+ *
+ * Calling convention (ARM EABI / AAPCS):
+ *   - Arguments 1..4 are passed in r0, r1, r2, r3.
+ *   - Return value goes in r0.
+ *   - r0-r3 and r12 are caller-saved (scratch).
+ *   - r4-r11 and lr must be preserved if modified (push/pop).
+ */
+
+    .syntax unified
+    .arch armv6
+    .text
+    .align 2
+
+/* ----------------------------------------------------------------------------
+ * void nes_asm_draw_bg_tile_8x8(
+ *     uint16_t       *dst,              // r0: destination RGB565 pixel pointer
+ *     uint32_t        dst_stride_bytes, // r1: bytes per row in dst buffer
+ *     const uint8_t  *tile_px,          // r2: 64 bytes of pre-decoded 0..3 indices
+ *     const uint16_t *pal4              // r3: 4 RGB565 colors (uint16_t[4])
+ * );
+ *
+ * Didactic comparison:
+ *   On the NES, drawing a tile does not exist in CPU code: the 2C02 PPU fetches
+ *   2 bitplanes from CHR-ROM per scanline in hardware.
+ *   Here, on bare-metal ARM, we blit 8x8 pre-decoded pixels straight into RAM
+ *   using post-indexed loads/stores ([r2], #1 and [r7], #2) which increment
+ *   the pointer in the same instruction with zero extra cost.
+ * -------------------------------------------------------------------------- */
+    .global nes_asm_draw_bg_tile_8x8
+    .type   nes_asm_draw_bg_tile_8x8, %function
+nes_asm_draw_bg_tile_8x8:
+    push    {r4, r5, r6, r7, lr}    @ Save callee-saved registers
+
+    mov     r4, #8                  @ r4 = outer row counter (8 rows)
+.Lrow_loop:
+    mov     r7, r0                  @ r7 = write pointer for current row
+    mov     r5, #8                  @ r5 = inner column counter (8 pixels)
+.Lcol_loop:
+    ldrb    r6, [r2], #1            @ r6 = *tile_px++ (2-bit color index 0..3)
+    lsl     r6, r6, #1              @ r6 *= 2 (offset in bytes into uint16_t pal4[4])
+    ldrh    r6, [r3, r6]            @ r6 = pal4[index] (16-bit RGB565 color)
+    strh    r6, [r7], #2            @ *dst_row++ = r6 (write pixel, advance 2 bytes)
+
+    subs    r5, r5, #1              @ col-- and update CPSR Z/N flags
+    bne     .Lcol_loop              @ Repeat for remaining pixels in row
+
+    add     r0, r0, r1              @ Advance row start pointer by dst_stride_bytes
+    subs    r4, r4, #1              @ row-- and update flags
+    bne     .Lrow_loop              @ Repeat for remaining rows
+
+    pop     {r4, r5, r6, r7, pc}    @ Restore registers and return (pc = lr)
+
+
+/* ----------------------------------------------------------------------------
+ * void nes_asm_draw_bg_span(
+ *     uint16_t       *dst,      // r0: destination RGB565 pixel pointer
+ *     const uint8_t  *tile_row, // r1: pointer inside 8-byte tile row
+ *     const uint16_t *pal4,     // r2: 4 RGB565 colors
+ *     uint32_t        count     // r3: number of pixels (1..8)
+ * );
+ * Used for fine horizontal scrolling (scroll_x % 8 != 0) in ARMv6 ASM.
+ * -------------------------------------------------------------------------- */
+    .global nes_asm_draw_bg_span
+    .type   nes_asm_draw_bg_span, %function
+nes_asm_draw_bg_span:
+    push    {r4, lr}
+.Lspan_loop:
+    ldrb    r4, [r1], #1            @ r4 = *tile_row++
+    lsl     r4, r4, #1              @ r4 *= 2
+    ldrh    r4, [r2, r4]            @ r4 = pal4[index]
+    strh    r4, [r0], #2            @ *dst++ = r4
+    subs    r3, r3, #1
+    bne     .Lspan_loop
+    pop     {r4, pc}
+
+
+/* ----------------------------------------------------------------------------
+ * void nes_asm_player_apply_gravity(nes_player_phys_t *p, int jump_held);
+ *   r0 = pointer to struct { int32_t pos_y; int32_t vel_y; }
+ *   r1 = jump_held (1 if A/Jump held, 0 otherwise)
+ *
+ * Didactic comparison vs 6502 (SMB1 variable-height jump):
+ *   If rising (vel_y < 0) and jump_held != 0, apply low gravity (+0x16).
+ *   Otherwise apply normal gravity (+0x38), clamped at +0x0480 (4.5 px/frame).
+ * -------------------------------------------------------------------------- */
+    .global nes_asm_player_apply_gravity
+    .type   nes_asm_player_apply_gravity, %function
+nes_asm_player_apply_gravity:
+    ldr     r2, [r0, #0]            @ r2 = p->pos_y
+    ldr     r3, [r0, #4]            @ r3 = p->vel_y
+
+    mov     r12, #0x38              @ default gravity (+0x38)
+    cmp     r3, #0                  @ rising (vel_y < 0)?
+    bge     .Lgrav_apply
+    cmp     r1, #0                  @ jump_held != 0?
+    movne   r12, #0x16              @ if rising AND jump_held, use low gravity (+0x16)
+.Lgrav_apply:
+
+    add     r3, r3, r12             @ vel_y += gravity
+    mov     r1, #0x0480             @ max fall speed (4.5 pixels/frame in 24.8)
+    cmp     r3, r1
+    movgt   r3, r1                  @ clamp vel_y <= 0x0480 without branch
+
+    add     r2, r2, r3              @ pos_y += vel_y
+    str     r2, [r0, #0]
+    str     r3, [r0, #4]
+    bx      lr
+
+
+/* ----------------------------------------------------------------------------
+ * void nes_asm_player_move_x(int32_t *pos_x, int32_t *vel_x, int32_t dir, int run_held);
+ *   r0 = pos_x, r1 = vel_x, r2 = dir (-1/0/+1), r3 = run_held (0/1)
+ * -------------------------------------------------------------------------- */
+    .global nes_asm_player_move_x
+    .type   nes_asm_player_move_x, %function
+nes_asm_player_move_x:
+    push    {r4, r5, lr}
+    mov     r5, r3                  @ r5 = run_held
+    ldr     r3, [r1]                @ r3 = *vel_x
+
+    cmp     r2, #0
+    bgt     .Laccel_right
+    blt     .Laccel_left
+
+    /* dir == 0: friction */
+    cmp     r3, #0x18
+    subgt   r3, r3, #0x18
+    bgt     .Lmove_apply
+    cmn     r3, #0x18
+    addlt   r3, r3, #0x18
+    movge   r3, #0
+    b       .Lmove_apply
+
+.Laccel_right:
+    cmp     r5, #0
+    movne   r4, #0x24               @ run accel
+    moveq   r4, #0x1C               @ walk accel
+    add     r3, r3, r4
+    movne   r4, #0x0280             @ max run speed (2.5 px/frame)
+    moveq   r4, #0x0180             @ max walk speed (1.5 px/frame)
+    cmp     r3, r4
+    movgt   r3, r4
+    b       .Lmove_apply
+
+.Laccel_left:
+    cmp     r5, #0
+    movne   r4, #0x24
+    moveq   r4, #0x1C
+    sub     r3, r3, r4
+    movne   r4, #0x0280
+    moveq   r4, #0x0180
+    rsb     r4, r4, #0              @ -max_speed
+    cmp     r3, r4
+    movlt   r3, r4
+
+.Lmove_apply:
+    ldr     r4, [r0]
+    add     r4, r4, r3
+    cmp     r4, #0
+    movlt   r4, #0
+    movlt   r3, #0
+    str     r4, [r0]
+    str     r3, [r1]
+    pop     {r4, r5, pc}
+
+
+/* ----------------------------------------------------------------------------
+ * int nes_asm_aabb_overlap(int32_t ax, int32_t ay, int32_t bx, int32_t by,
+ *                          int32_t max_dx, int32_t max_dy);
+ *   r0..r3 = ax, ay, bx, by
+ *   [sp, #0] = max_dx, [sp, #4] = max_dy
+ * -------------------------------------------------------------------------- */
+    .global nes_asm_aabb_overlap
+    .type   nes_asm_aabb_overlap, %function
+nes_asm_aabb_overlap:
+    ldr     r12, [sp, #0]           @ r12 = max_dx
+    sub     r0, r0, r2              @ dx = ax - bx
+    cmp     r0, #0
+    rsblt   r0, r0, #0              @ abs(dx)
+    cmp     r0, r12
+    movge   r0, #0
+    bxge    lr                      @ early conditional return
+
+    ldr     r12, [sp, #4]           @ r12 = max_dy
+    sub     r1, r1, r3              @ dy = ay - by
+    cmp     r1, #0
+    rsblt   r1, r1, #0              @ abs(dy)
+    cmp     r1, r12
+    movlt   r0, #1
+    movge   r0, #0
+    bx      lr
+
+
+/* ----------------------------------------------------------------------------
+ * void nes_asm_clear_oam(nes_oam_entry_t *oam, uint32_t count);
+ *   r0 = pointer to ppu.oam[0] (each entry is 4 bytes, y is at offset 0)
+ *   r1 = count (64)
+ *
+ * Didactic comparison vs 6502:
+ *   On 6502 (SMB1 ClearSprites): LDX #$00 / LDA #$F8 / STA $0200,X / INX*4 / BNE.
+ *   On ARMv6: `strb r2, [r0], #4` writes 0xF8 and advances by 4 bytes in 1 insn!
+ * -------------------------------------------------------------------------- */
+    .global nes_asm_clear_oam
+    .type   nes_asm_clear_oam, %function
+nes_asm_clear_oam:
+    mov     r2, #0xF8               @ Y = 248 (off-screen)
+.Loam_loop:
+    strb    r2, [r0], #4            @ oam[i].y = 0xF8; oam++
+    subs    r1, r1, #1
+    bne     .Loam_loop
+    bx      lr
