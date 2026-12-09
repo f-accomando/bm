@@ -15,6 +15,7 @@
 #include "update.h"
 #include "menu_ui.h"
 #include "nes_ppu.h"
+#include "nes_cover.h"
 #include "pointer.h"
 #include "bm/bm.h"
 #include "input.h"
@@ -543,6 +544,24 @@ static void draw(int sel, int top, int rows)
  * for tool n. */
 #define IDX_NESPPU (-100)
 
+static const g16_sheet_t *nes_ppu_cover(void)
+{
+    static g16_sheet_t s_cov;
+    if (!s_cov.px && g16_sheet_alloc(&s_cov, MENU_CARD, MENU_CARD) == 0) {
+        for (int y = 0; y < MENU_CARD; y++) {
+            for (int x = 0; x < MENU_CARD; x++) {
+                int idx = y * MENU_CARD + x;
+                s_cov.px[idx] = nes_cover_44x44[(y >> 1) * 44 + (x >> 1)];
+                s_cov.alpha[idx] = 1;
+            }
+        }
+        int cells = (MENU_CARD / G16_CELL) * (MENU_CARD / G16_CELL);
+        for (int c = 0; c < cells; c++) s_cov.cell_opaque[c] = 1;
+        s_cov.version++;
+    }
+    return s_cov.px ? &s_cov : NULL;
+}
+
 static int tab_items(int tab, int *idx)
 {
     int n = lib_tab_items(tab == TAB_DEV, idx);
@@ -724,7 +743,7 @@ static void cm_draw(cmenu_t *m)
         for (int i = 0; i < m->n && m->tab != TAB_MARKET && rplat < 0; i++) {
             if (idx[i] == IDX_NESPPU) {
                 items[i] = (menu_item_t){ .title = "Super Mario (ARM)", .path = "",
-                                          .kind = "native" };
+                                          .kind = "native", .cover = nes_ppu_cover() };
                 continue;
             }
             if (idx[i] < 0) {
