@@ -98,11 +98,11 @@ nes_asm_player_apply_gravity:
     ldr     r2, [r0, #0]            @ r2 = p->pos_y
     ldr     r3, [r0, #4]            @ r3 = p->vel_y
 
-    mov     r12, #0x38              @ default gravity (+0x38)
+    mov     r12, #0x68              @ SMB1 normal/falling gravity (+0x68)
     cmp     r3, #0                  @ rising (vel_y < 0)?
     bge     .Lgrav_apply
     cmp     r1, #0                  @ jump_held != 0?
-    movne   r12, #0x16              @ if rising AND jump_held, use low gravity (+0x16)
+    movne   r12, #0x20              @ if rising AND jump_held, low gravity (+0x20)
 .Lgrav_apply:
 
     add     r3, r3, r12             @ vel_y += gravity
@@ -131,33 +131,43 @@ nes_asm_player_move_x:
     bgt     .Laccel_right
     blt     .Laccel_left
 
-    /* dir == 0: friction */
-    cmp     r3, #0x18
-    subgt   r3, r3, #0x18
+    /* dir == 0: SMB1 coasting friction (0x0D) */
+    cmp     r3, #0x0D
+    subgt   r3, r3, #0x0D
     bgt     .Lmove_apply
-    cmn     r3, #0x18
-    addlt   r3, r3, #0x18
+    cmn     r3, #0x0D
+    addlt   r3, r3, #0x0D
     movge   r3, #0
     b       .Lmove_apply
 
 .Laccel_right:
+    cmp     r3, #0                  @ skidding (vel_x < 0 while pressing right)?
+    movlt   r4, #0x28               @ SMB1 skid deceleration (+0x28)
+    blt     .Lapply_right_spd
     cmp     r5, #0
-    movne   r4, #0x24               @ run accel
-    moveq   r4, #0x1C               @ walk accel
+    movne   r4, #0x16               @ SMB1 run accel (+0x16)
+    moveq   r4, #0x0E               @ SMB1 walk accel (+0x0E)
+.Lapply_right_spd:
     add     r3, r3, r4
-    movne   r4, #0x0280             @ max run speed (2.5 px/frame)
-    moveq   r4, #0x0180             @ max walk speed (1.5 px/frame)
+    cmp     r5, #0
+    movne   r4, #0x0290             @ max run speed (2.56 px/frame)
+    moveq   r4, #0x0190             @ max walk speed (1.56 px/frame)
     cmp     r3, r4
     movgt   r3, r4
     b       .Lmove_apply
 
 .Laccel_left:
+    cmp     r3, #0                  @ skidding (vel_x > 0 while pressing left)?
+    movgt   r4, #0x28               @ SMB1 skid deceleration (-0x28)
+    bgt     .Lapply_left_spd
     cmp     r5, #0
-    movne   r4, #0x24
-    moveq   r4, #0x1C
+    movne   r4, #0x16
+    moveq   r4, #0x0E
+.Lapply_left_spd:
     sub     r3, r3, r4
-    movne   r4, #0x0280
-    moveq   r4, #0x0180
+    cmp     r5, #0
+    movne   r4, #0x0290
+    moveq   r4, #0x0190
     rsb     r4, r4, #0              @ -max_speed
     cmp     r3, r4
     movlt   r3, r4

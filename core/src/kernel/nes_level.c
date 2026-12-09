@@ -337,7 +337,8 @@ void nes_level_decode_area(nes_level_t *lvl, const uint8_t *area_data,
                 int h = (obj & 0x0F) + 1;
                 if (h > 9) h = 9;
                 for (int step = 0; step < h; step++) {
-                    for (int r = 10 - step; r <= 10; r++) {
+                    int sh = (step > 7) ? 7 : step;
+                    for (int r = 10 - sh; r <= 10; r++) {
                         put_mt(lvl, col + step, r, MT_SMB_SOLID_BLOCK, META_NONE);
                     }
                 }
