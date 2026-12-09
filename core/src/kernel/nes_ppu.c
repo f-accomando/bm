@@ -515,6 +515,22 @@ void nes_ppu_demo(framebuffer_t *fb)
     nes_area_type_t cur_atype = load_stage(stage_idx, &lvl, &ppu, &ents,
                                            &last_streamed_col, &timer_sec);
     uint32_t music_step = 0, music_timer = 1;
+    uint32_t bass_step = 0, bass_timer = 1;
+    int in_subarea = 0;
+    int brick_10_hits = 10;
+    int flag_anim = 0;
+    int flag_y = 48;
+
+    typedef struct {
+        int stage_idx, lives, is_big;
+        uint32_t score, coins;
+    } smb_player_save_t;
+    smb_player_save_t p_save[2] = {
+        { 0, 3, 0, 0, 0 },
+        { 0, 3, 0, 0, 0 }
+    };
+    int num_players = 1;
+    int cur_player = 0;
 
     /* Mario state in 24.8 fixed point */
     int32_t pos_x = (48 << 8);
@@ -531,7 +547,7 @@ void nes_ppu_demo(framebuffer_t *fb)
     int invuln = 0;
     int star_timer = 0;
     int menu_sel = 0;
-    int game_state = 0; /* 0 = TITLE, 1 = PLAYING, 2 = GAME_OVER */
+    int game_state = 0; /* 0 = TITLE, 1 = PLAYING, 2 = GAME_OVER, 3 = FLAGPOLE */
     int max_scroll_x = (lvl.width_cols * 16) - NES_SCREEN_W;
     if (max_scroll_x < 0) max_scroll_x = 0;
     int cam_x = 0;
@@ -594,6 +610,11 @@ void nes_ppu_demo(framebuffer_t *fb)
                 }
                 if ((edge & (HID_A | HID_START)) || start_pressed || next_stage) {
                     if (score > top_score) top_score = score;
+                    num_players = menu_sel + 1;
+                    cur_player = 0;
+                    p_save[0] = (smb_player_save_t){ 0, 3, 0, 0, 0 };
+                    p_save[1] = (smb_player_save_t){ 0, 3, 0, 0, 0 };
+                    in_subarea = 0; brick_10_hits = 10;
                     game_state = 1;
                     nes_asm_clear_oam(ppu.oam, 64);
                     for (int c = 0; c < 18; c++) nes_level_stream_col(&lvl, &ppu, c);
@@ -613,6 +634,60 @@ void nes_ppu_demo(framebuffer_t *fb)
                 mario_y.pos_y = (192 << 8); mario_y.vel_y = 0;
                 draw_title_screen(&ppu, top_score);
             }
+        }
+
+        if (game_state == 3) {
+            /* Flagpole slide -> walk to castle -> timer countdown */
+            flag_anim++;
+            int py = mario_y.pos_y >> 8;
+            if (py < 192 && flag_anim < 80) {
+                mario_y.pos_y += (2 << 8);
+                if (flag_y < 176) flag_y += 2;
+            } else if ((pos_x >> 12) < lvl.flag_col + 5) {
+                pos_x += (1 << 8);
+                mario_y.pos_y = (192 << 8);
+            } else if (timer_sec > 0) {
+                int step = (timer_sec >= 8) ? 8 : timer_sec;
+                timer_sec -= step;
+                score += (uint32_t)step * 50u;
+            } else if (flag_anim > 150) {
+                stage_idx = (stage_idx + 1) % NES_NUM_STAGES;
+                in_subarea = 0; brick_10_hits = 10;
+                cur_atype = load_stage(stage_idx, &lvl, &ppu, &ents, &last_streamed_col, &timer_sec);
+                music_step = 0; music_timer = 1; bass_step = 0; bass_timer = 1;
+                max_scroll_x = (lvl.width_cols * 16) - NES_SCREEN_W;
+                if (max_scroll_x < 0) max_scroll_x = 0;
+                pos_x = (48 << 8); vel_x = 0; cam_x = 0;
+                mario_y.pos_y = stage_spawn_y(&lvl); mario_y.vel_y = 0;
+                game_state = 1;
+            }
+            /* Play flagpole fanfare notes during slide */
+            if (music_timer > 0 && --music_timer == 0) {
+                uint32_t flen = (uint32_t)(sizeof(smb_sfx_flagpole) / sizeof(smb_sfx_flagpole[0]));
+                if (music_step < flen) {
+                    const smb_note_t *n = &smb_sfx_flagpole[music_step++];
+                    music_timer = n->frames ? n->frames : 6;
+                    if (n->hz > 0) audio_note(3, (float)n->hz, (uint32_t)n->frames * 15u, 1, 70);
+                }
+            }
+            nes_asm_clear_oam(ppu.oam, 64);
+            uint8_t my = (uint8_t)(mario_y.pos_y >> 8);
+            uint8_t mx = (uint8_t)((pos_x >> 8) - cam_x);
+            ppu.oam[0] = (nes_oam_entry_t){ .y = my,     .tile = 0x32, .attr = 0, .x = mx };
+            ppu.oam[1] = (nes_oam_entry_t){ .y = my,     .tile = 0x33, .attr = 0, .x = mx + 8 };
+            ppu.oam[2] = (nes_oam_entry_t){ .y = my + 8, .tile = 0x34, .attr = 0, .x = mx };
+            ppu.oam[3] = (nes_oam_entry_t){ .y = my + 8, .tile = 0x35, .attr = 0, .x = mx + 8 };
+            int fx = lvl.flag_col * 16 - cam_x - 8;
+            if (fx >= 0 && fx < NES_SCREEN_W - 8) {
+                ppu.oam[4] = (nes_oam_entry_t){ .y = (uint8_t)flag_y, .tile = 0x7E, .attr = 2, .x = (uint8_t)fx };
+                ppu.oam[5] = (nes_oam_entry_t){ .y = (uint8_t)flag_y, .tile = 0x7F, .attr = 2, .x = (uint8_t)(fx + 8) };
+            }
+            hud_update(&ppu, score, coins, s_stages[stage_idx].world, s_stages[stage_idx].stage, timer_sec, lives);
+            nes_ppu_render_frame(&ppu, nes_fb);
+            blit_scaled_to_fb(fb, nes_fb, NES_SCREEN_W, NES_SCREEN_H);
+            frame++;
+            while ((timer_ticks() - t0) < 16667u) {}
+            continue;
         }
 
         if (game_state != 1) {
@@ -732,13 +807,26 @@ void nes_ppu_demo(framebuffer_t *fb)
                 /* Jumping up: check head (16px taller when Big Mario!) and bump blocks */
                 int head_py = is_big ? (py - 16) : py;
                 int r_head = (head_py - 32) >> 4;
-                int hit_col = -1;
-                if (nes_level_is_solid(&lvl, c_l, r_head)) hit_col = c_l;
-                else if (nes_level_is_solid(&lvl, c_r, r_head)) hit_col = c_r;
+                /* Corner-pushing tolerance (<= 3px edge graze) before stopping on ceiling */
+                int hit_l = nes_level_is_solid(&lvl, c_l, r_head);
+                int hit_r = nes_level_is_solid(&lvl, c_r, r_head);
+                if (hit_l && !hit_r && ((px + 3) & 15) >= 13) {
+                    pos_x = ((c_l + 1) * 16 - 2) << 8;
+                    hit_l = 0;
+                } else if (hit_r && !hit_l && ((px + 12) & 15) <= 2) {
+                    pos_x = (c_r * 16 - 14) << 8;
+                    hit_r = 0;
+                }
 
+                int hit_col = hit_l ? c_l : (hit_r ? c_r : -1);
                 if (hit_col >= 0 && r_head >= 0 && r_head < NES_LEVEL_ROWS) {
                     uint8_t tag = lvl.meta[r_head][hit_col];
-                    if (tag == META_QBLOCK_COIN || tag == META_QBLOCK_MUSH ||
+                    if (tag == META_BRICK_10COIN && brick_10_hits > 1) {
+                        brick_10_hits--;
+                        nes_entities_spawn_powerup(&ents, hit_col, r_head - 1, 0);
+                        coins++; score += 200;
+                        audio_note(1, 987.77f, 65, 1, 100);
+                    } else if (tag == META_QBLOCK_COIN || tag == META_QBLOCK_MUSH ||
                         tag == META_HIDDEN_COIN || tag == META_HIDDEN_1UP ||
                         tag == META_BRICK_MUSH || tag == META_BRICK_STAR ||
                         tag == META_BRICK_10COIN || tag == META_BRICK_1UP) {
@@ -749,6 +837,8 @@ void nes_ppu_demo(framebuffer_t *fb)
                             pkind = (is_big >= 1) ? 2 : 1;
                         } else if (tag == META_BRICK_STAR) {
                             pkind = 3;
+                        } else if (tag == META_HIDDEN_1UP || tag == META_BRICK_1UP) {
+                            pkind = 4;
                         }
                         nes_entities_spawn_powerup(&ents, hit_col, r_head - 1, pkind);
                         if (pkind == 0) {
@@ -771,20 +861,49 @@ void nes_ppu_demo(framebuffer_t *fb)
             }
         }
 
-        /* Enterable pipe / Warp Zone check when pressing Down on a pipe */
+        /* Enterable pipe / 1-1 Underground Bonus Room / Warp Zone */
         if (enter_pipe && on_ground) {
             int p_col = ((pos_x >> 8) + 8) >> 4;
             int p_row = ((mario_y.pos_y >> 8) + 16 - 32) >> 4;
             if (p_row >= 0 && p_row < NES_LEVEL_ROWS &&
                 lvl.meta[p_row][p_col] == META_PIPE_ENTER) {
-                /* In 1-2 past col 140 -> Warp Zone to World 4-1 (stage 12), else advance */
-                stage_idx = (stage_idx == 1 && p_col >= 140) ? 12 : ((stage_idx + 1) % NES_NUM_STAGES);
-                cur_atype = load_stage(stage_idx, &lvl, &ppu, &ents, &last_streamed_col, &timer_sec);
-                music_step = 0; music_timer = 1;
-                max_scroll_x = (lvl.width_cols * 16) - NES_SCREEN_W;
-                if (max_scroll_x < 0) max_scroll_x = 0;
-                pos_x = (48 << 8); vel_x = 0; cam_x = 0;
-                mario_y.pos_y = (64 << 8); mario_y.vel_y = 0;
+                if (stage_idx == 0 && !in_subarea) {
+                    /* 1-1 pipe -> Underground Coin Room (Area #27) */
+                    in_subarea = 1;
+                    cur_atype = AREA_UNDERGROUND;
+                    nes_level_decode_area(&lvl, smb_all_areas[27], AREA_UNDERGROUND);
+                    nes_ppu_set_area_palette(&ppu, AREA_UNDERGROUND);
+                    nes_entities_init_stage(&ents, smb_all_enemies[30], AREA_UNDERGROUND);
+                    for (int c = 0; c < 18; c++) nes_level_stream_col(&lvl, &ppu, c);
+                    last_streamed_col = 17;
+                    music_step = 0; music_timer = 1; bass_step = 0; bass_timer = 1;
+                    max_scroll_x = (lvl.width_cols * 16) - NES_SCREEN_W;
+                    if (max_scroll_x < 0) max_scroll_x = 0;
+                    pos_x = (32 << 8); vel_x = 0; cam_x = 0;
+                    mario_y.pos_y = (64 << 8); mario_y.vel_y = 0;
+                } else if (in_subarea) {
+                    /* Exit sub-area back to 1-1 at col 163 */
+                    in_subarea = 0;
+                    cur_atype = load_stage(stage_idx, &lvl, &ppu, &ents, &last_streamed_col, NULL);
+                    music_step = 0; music_timer = 1; bass_step = 0; bass_timer = 1;
+                    max_scroll_x = (lvl.width_cols * 16) - NES_SCREEN_W;
+                    if (max_scroll_x < 0) max_scroll_x = 0;
+                    cam_x = 156 * 16;
+                    if (cam_x > max_scroll_x) cam_x = max_scroll_x;
+                    for (int c = 156; c < 174 && c < lvl.width_cols; c++) nes_level_stream_col(&lvl, &ppu, c);
+                    last_streamed_col = 173;
+                    pos_x = ((163 * 16) << 8); vel_x = 0;
+                    mario_y.pos_y = (160 << 8); mario_y.vel_y = 0;
+                } else {
+                    /* In 1-2 past col 140 -> Warp Zone to World 4-1 (stage 12), else advance */
+                    stage_idx = (stage_idx == 1 && p_col >= 140) ? 12 : ((stage_idx + 1) % NES_NUM_STAGES);
+                    cur_atype = load_stage(stage_idx, &lvl, &ppu, &ents, &last_streamed_col, &timer_sec);
+                    music_step = 0; music_timer = 1; bass_step = 0; bass_timer = 1;
+                    max_scroll_x = (lvl.width_cols * 16) - NES_SCREEN_W;
+                    if (max_scroll_x < 0) max_scroll_x = 0;
+                    pos_x = (48 << 8); vel_x = 0; cam_x = 0;
+                    mario_y.pos_y = (64 << 8); mario_y.vel_y = 0;
+                }
                 audio_note(2, 180.0f, 150, 2, 95);
             }
         }
@@ -793,7 +912,7 @@ void nes_ppu_demo(framebuffer_t *fb)
         int player_hurt = 0;
         if (star_timer > 0) star_timer--;
         nes_entities_update(&ents, &lvl, cam_x, pos_x, mario_y.pos_y, &mario_y.vel_y,
-                            &on_ground, &is_big, &star_timer, &score, &coins, &player_hurt);
+                            &on_ground, &is_big, &star_timer, &score, &coins, &lives, &player_hurt);
         if (invuln > 0) invuln--;
         if (player_hurt && invuln == 0) {
             if (is_big) { is_big = 0; invuln = 60; }
@@ -801,9 +920,19 @@ void nes_ppu_demo(framebuffer_t *fb)
                 if (lives > 1) {
                     audio_note(2, 130.81f, 250, 2, 100);
                     lives--;
+                    if (num_players == 2 && p_save[cur_player ^ 1].lives > 0) {
+                        p_save[cur_player] = (smb_player_save_t){ stage_idx, lives, 0, score, coins };
+                        cur_player ^= 1;
+                        stage_idx = p_save[cur_player].stage_idx;
+                        lives     = p_save[cur_player].lives;
+                        is_big    = p_save[cur_player].is_big;
+                        score     = p_save[cur_player].score;
+                        coins     = p_save[cur_player].coins;
+                    }
+                    in_subarea = 0; brick_10_hits = 10;
                     cur_atype = load_stage(stage_idx, &lvl, &ppu, &ents, &last_streamed_col, &timer_sec);
                     pos_x = (48 << 8); vel_x = 0; cam_x = 0;
-                    mario_y.pos_y = (192 << 8); mario_y.vel_y = 0;
+                    mario_y.pos_y = stage_spawn_y(&lvl); mario_y.vel_y = 0;
                 } else {
                     lives = 0;
                     game_state = 2; /* GAME OVER */
@@ -831,17 +960,14 @@ void nes_ppu_demo(framebuffer_t *fb)
             audio_note(1, 523.25f, 180, 1, 100);
         }
 
-        /* Flagpole / Goal reached -> advance to next stage! */
+        /* Flagpole / Goal reached -> start authentic Flagpole slide & walk sequence */
         if (lvl.flag_col >= 0 && (pos_x >> 12) >= lvl.flag_col) {
-            score += (uint32_t)timer_sec * 10u;
-            stage_idx = (stage_idx + 1) % NES_NUM_STAGES;
-            cur_atype = load_stage(stage_idx, &lvl, &ppu, &ents, &last_streamed_col, &timer_sec);
-            music_step = 0; music_timer = 1;
-            max_scroll_x = (lvl.width_cols * 16) - NES_SCREEN_W;
-            if (max_scroll_x < 0) max_scroll_x = 0;
-            pos_x = (48 << 8); vel_x = 0; cam_x = 0;
-            mario_y.pos_y = (192 << 8); mario_y.vel_y = 0;
-            audio_note(1, 783.99f, 200, 1, 100);
+            game_state = 3;
+            flag_anim = 0;
+            flag_y = 48;
+            music_step = 0;
+            music_timer = 1;
+            vel_x = 0;
         }
 
         /* Clear all 64 OAM slots using ARMv6 assembly helper */
@@ -943,7 +1069,7 @@ void nes_ppu_demo(framebuffer_t *fb)
                    s_stages[stage_idx].world, s_stages[stage_idx].stage,
                    timer_sec, lives);
 
-        /* Frame-accurate SMB1 ROM music sequencer (Pulse 1 lead from PRG-ROM) */
+        /* Multi-channel SMB1 ROM music sequencer (Pulse 1 lead + Triangle bass) */
         if (music_timer > 0 && --music_timer == 0) {
             const smb_note_t *seq = smb_mus_overworld;
             uint32_t seq_len = (uint32_t)(sizeof(smb_mus_overworld) / sizeof(smb_mus_overworld[0]));
@@ -963,7 +1089,29 @@ void nes_ppu_demo(framebuffer_t *fb)
             if (n->hz > 0) {
                 uint32_t ms = (uint32_t)n->frames * 15u;
                 if (ms < 30u) ms = 30u;
-                audio_note(3, (float)n->hz, ms, 1, 60);
+                audio_note(3, (float)n->hz, ms, 1, 55);
+            }
+        }
+        if (bass_timer > 0 && --bass_timer == 0) {
+            const smb_note_t *bseq = smb_bass_overworld;
+            uint32_t blen = (uint32_t)(sizeof(smb_bass_overworld) / sizeof(smb_bass_overworld[0]));
+            if (cur_atype == AREA_UNDERGROUND) {
+                bseq = smb_bass_underground;
+                blen = (uint32_t)(sizeof(smb_bass_underground) / sizeof(smb_bass_underground[0]));
+            } else if (cur_atype == AREA_UNDERWATER) {
+                bseq = smb_bass_underwater;
+                blen = (uint32_t)(sizeof(smb_bass_underwater) / sizeof(smb_bass_underwater[0]));
+            } else if (cur_atype == AREA_CASTLE) {
+                bseq = smb_bass_castle;
+                blen = (uint32_t)(sizeof(smb_bass_castle) / sizeof(smb_bass_castle[0]));
+            }
+            if (bass_step >= blen) bass_step = 0;
+            const smb_note_t *bn = &bseq[bass_step++];
+            bass_timer = bn->frames ? bn->frames : 8;
+            if (bn->hz > 0) {
+                uint32_t ms = (uint32_t)bn->frames * 15u;
+                if (ms < 30u) ms = 30u;
+                audio_note(4, (float)bn->hz, ms, 2, 42);
             }
         }
 

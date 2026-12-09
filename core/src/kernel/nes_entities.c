@@ -128,6 +128,7 @@ void nes_entities_spawn_powerup(nes_entity_mgr_t *mgr, int col, int row, int pow
     if (power_kind == 1)      { type = ENT_MUSHROOM;   vx = 0x00A0; }
     else if (power_kind == 2) { type = ENT_FIREFLOWER; vx = 0; }
     else if (power_kind == 3) { type = ENT_STAR;       vx = 0x00C0; }
+    else if (power_kind == 4) { type = ENT_1UP;        vx = 0x00A0; }
     add_entity(mgr, type, wx, wy, vx, 1);
 }
 
@@ -151,13 +152,13 @@ static int is_walking_enemy(uint8_t t)
     return (t == ENT_GOOMBA || t == ENT_KOOPA || t == ENT_KOOPA_RED ||
             t == ENT_PARATROOPA || t == ENT_BUZZY || t == ENT_SHELL ||
             t == ENT_SPINY || t == ENT_HAMMER_BRO ||
-            t == ENT_MUSHROOM || t == ENT_STAR);
+            t == ENT_MUSHROOM || t == ENT_1UP || t == ENT_STAR);
 }
 
 void nes_entities_update(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
                          int cam_x, int32_t mario_x, int32_t mario_y, int32_t *mario_vy,
                          int *on_ground, int *is_big, int *star_timer,
-                         uint32_t *score, uint32_t *coins,
+                         uint32_t *score, uint32_t *coins, int *lives,
                          int *player_hurt)
 {
     int mx = mario_x >> 8;
@@ -247,8 +248,12 @@ void nes_entities_update(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
         }
 
         if (e->type == ENT_PIRANHA) {
-            e->vel_y++;
+            /* SMB1 Piranha Plant stays inside pipe when Mario is within 24 px */
+            int dx_m = mx - ex;
+            if (dx_m < 0) dx_m = -dx_m;
             int phase = (e->vel_y / 60) & 3;
+            if (phase == 0 && dx_m < 24) continue;
+            e->vel_y++;
             int dy = (phase == 1) ? -12 : (phase == 2 ? -12 : 8);
             int py = (e->pos_y >> 8) + dy;
             if (phase == 1 || phase == 2) {
@@ -256,6 +261,25 @@ void nes_entities_update(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
                     if (*star_timer > 0) { e->active = 0; *score += 200; }
                     else *player_hurt = 1;
                 }
+            }
+            continue;
+        }
+
+        if (e->type == ENT_HAMMER) {
+            e->vel_y += 0x0024;
+            e->pos_x += e->vel_x;
+            e->pos_y += e->vel_y;
+            if ((e->pos_y >> 8) > 240) { e->active = 0; continue; }
+            if (*star_timer == 0 && nes_asm_aabb_overlap(mx, my_hit, e->pos_x >> 8, e->pos_y >> 8, 10, mario_dy)) {
+                *player_hurt = 1;
+            }
+            continue;
+        }
+
+        if (e->type == ENT_BOWSER_FIRE) {
+            e->pos_x += e->vel_x;
+            if (*star_timer == 0 && nes_asm_aabb_overlap(mx, my_hit, e->pos_x >> 8, e->pos_y >> 8, 14, mario_dy)) {
+                *player_hurt = 1;
             }
             continue;
         }
@@ -315,6 +339,9 @@ void nes_entities_update(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
         if (e->type == ENT_BOWSER) {
             e->vel_y++;
             if ((e->vel_y & 63) == 0) e->vel_x = -e->vel_x;
+            if ((e->vel_y % 110) == 0) {
+                add_entity(mgr, ENT_BOWSER_FIRE, (e->pos_x >> 8) - 8, (e->pos_y >> 8) + 8, -0x0180, 1);
+            }
             e->pos_x += e->vel_x;
             if (nes_asm_aabb_overlap(mx, my_hit, e->pos_x >> 8, e->pos_y >> 8, 22, 24)) {
                 if (*star_timer == 0) *player_hurt = 1;
@@ -411,11 +438,27 @@ void nes_entities_update(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
                 }
             }
 
+            /* Hammer Bro periodically throws a hammer toward Mario */
+            if (e->type == ENT_HAMMER_BRO && ((e->pos_x >> 8) & 127) == 0) {
+                add_entity(mgr, ENT_HAMMER, e->pos_x >> 8, (e->pos_y >> 8) - 8,
+                           (mx < (e->pos_x >> 8)) ? -0x0120 : 0x0120, 1);
+                for (int h = NES_MAX_ENEMIES - 1; h >= 0; h--) {
+                    if (mgr->list[h].type == ENT_HAMMER && mgr->list[h].vel_y == 0) {
+                        mgr->list[h].vel_y = -0x0320;
+                        break;
+                    }
+                }
+            }
+
             /* Player AABB interaction */
             ex = e->pos_x >> 8;
             int ey = e->pos_y >> 8;
             if (nes_asm_aabb_overlap(mx, my_hit, ex, ey, 12, mario_dy)) {
-                if (e->type == ENT_MUSHROOM || e->type == ENT_FIREFLOWER) {
+                if (e->type == ENT_1UP) {
+                    e->active = 0;
+                    if (lives) (*lives)++;
+                    audio_note(1, 659.25f, 80, 1, 100);
+                } else if (e->type == ENT_MUSHROOM || e->type == ENT_FIREFLOWER) {
                     e->active = 0;
                     if (*is_big < 1) *is_big = 1;
                     else if (e->type == ENT_FIREFLOWER) *is_big = 2;
@@ -600,6 +643,15 @@ void nes_entities_render(const nes_entity_mgr_t *mgr, nes_ppu_t *ppu,
             }
         } else if (e->type == ENT_MUSHROOM) {
             emit_2x2(ppu, oam_idx, sx, sy, 0x76, 0x77, 0x78, 0x79, 1);
+        } else if (e->type == ENT_1UP) {
+            emit_2x2(ppu, oam_idx, sx, sy, 0x76, 0x77, 0x78, 0x79, 2);
+        } else if (e->type == ENT_HAMMER) {
+            uint8_t ht = ((frame >> 2) & 1) ? 0xD4 : 0xD5;
+            ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = ht, .attr = 1, .x = (uint8_t)sx };
+        } else if (e->type == ENT_BOWSER_FIRE) {
+            uint8_t bf = ((frame >> 2) & 1) ? 0xF4 : 0xF5;
+            ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = bf, .attr = 1, .x = (uint8_t)sx };
+            ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = bf, .attr = 1 | NES_OAM_FLIP_V, .x = (uint8_t)(sx + 8) };
         } else if (e->type == ENT_FIREFLOWER) {
             emit_2x2(ppu, oam_idx, sx, sy, 0xD6, 0xD6, 0xD7, 0xD7, 1);
             if (*oam_idx >= 2) {

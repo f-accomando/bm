@@ -42,8 +42,11 @@ typedef enum {
     ENT_TOAD_PEACH,
     ENT_STAR,
     ENT_MUSHROOM,
+    ENT_1UP,
     ENT_FIREFLOWER,
     ENT_FIREBALL,
+    ENT_HAMMER,
+    ENT_BOWSER_FIRE,
     ENT_COIN_POP
 } nes_entity_type_t;
 
@@ -82,7 +85,7 @@ void nes_entities_spawn_npc(nes_entity_mgr_t *mgr, int wx, int wy, int is_peach)
 void nes_entities_update(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
                          int cam_x, int32_t mario_x, int32_t mario_y, int32_t *mario_vy,
                          int *on_ground, int *is_big, int *star_timer,
-                         uint32_t *score, uint32_t *coins,
+                         uint32_t *score, uint32_t *coins, int *lives,
                          int *player_hurt);
 
 /* Appends active, visible entity sprites to NativePPU OAM starting at *oam_idx. */
