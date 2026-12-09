@@ -48,14 +48,17 @@ typedef enum {
     ENT_HAMMER,
     ENT_BOWSER_FIRE,
     ENT_COIN_POP,
-    ENT_BRICK_DEBRIS
+    ENT_BRICK_DEBRIS,
+    ENT_SCORE_POPUP
 } nes_entity_type_t;
 
 typedef struct {
     uint8_t type;       /* nes_entity_type_t */
+    uint8_t subtype;    /* Original ROM eid / popup code / direction */
     uint8_t active;     /* 1 = exists in level */
     uint8_t spawned;    /* 1 = entered camera window and is updating */
-    uint8_t squished;   /* >0 = countdown frames for squished Goomba */
+    uint8_t squished;   /* >0 = countdown frames for squished Goomba / spring */
+    uint16_t timer;     /* Per-entity AI / animation / lifetime counter */
     int32_t pos_x;      /* 24.8 fixed point */
     int32_t pos_y;      /* 24.8 fixed point */
     int32_t vel_x;      /* 24.8 fixed point */
@@ -82,13 +85,16 @@ void nes_entities_spawn_brick_debris(nes_entity_mgr_t *mgr, int col, int row);
 /* Spawns Toad (is_peach=0) or Princess Peach (is_peach=1) at (wx, wy). */
 void nes_entities_spawn_npc(nes_entity_mgr_t *mgr, int wx, int wy, int is_peach);
 
+/* Spawns a floating score popup (val: 100, 200, 400, 500, 800, 1000, or 1 for 1UP). */
+void nes_entities_spawn_popup(nes_entity_mgr_t *mgr, int wx, int wy, uint16_t val);
+
 /*
  * Updates all spawned entities (waking dormant ones at cam_x + 272).
- * Updates *score, *coins, *is_big, *star_timer, and *mario_vy.
+ * Updates *mario_x and *mario_y (moving platforms), *mario_vy, *score, *coins, *is_big, *star_timer.
  */
 void nes_entities_update(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
-                         int cam_x, int32_t mario_x, int32_t mario_y, int32_t *mario_vy,
-                         int *on_ground, int *is_big, int *star_timer,
+                         int cam_x, int32_t *mario_x, int32_t *mario_y, int32_t *mario_vy,
+                         int *on_ground, int *is_big, int is_crouching, int *star_timer,
                          uint32_t *score, uint32_t *coins, int *lives,
                          int *player_hurt);
 

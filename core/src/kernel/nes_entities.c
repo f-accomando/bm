@@ -12,24 +12,32 @@
 #include "audio/audio.h"
 #include <string.h>
 
-static void add_entity(nes_entity_mgr_t *mgr, uint8_t type, int wx, int wy,
-                       int32_t vx, uint8_t spawned)
+static void add_entity_sub(nes_entity_mgr_t *mgr, uint8_t type, uint8_t subtype,
+                           int wx, int wy, int32_t vx, int32_t vy, uint8_t spawned)
 {
     for (int i = 0; i < NES_MAX_ENEMIES; i++) {
         if (!mgr->list[i].active) {
             mgr->list[i] = (nes_entity_t){
                 .type = type,
+                .subtype = subtype,
                 .active = 1,
                 .spawned = spawned,
                 .squished = 0,
+                .timer = 0,
                 .pos_x = wx << 8,
                 .pos_y = wy << 8,
                 .vel_x = vx,
-                .vel_y = (type == ENT_COIN_POP) ? -(0x0300) : 0
+                .vel_y = vy
             };
             return;
         }
     }
+}
+
+static void add_entity(nes_entity_mgr_t *mgr, uint8_t type, int wx, int wy,
+                       int32_t vx, uint8_t spawned)
+{
+    add_entity_sub(mgr, type, 0, wx, wy, vx, (type == ENT_COIN_POP) ? -(0x0300) : 0, spawned);
 }
 
 void nes_entities_init_stage(nes_entity_mgr_t *mgr, const uint8_t *enemy_data,
@@ -98,7 +106,8 @@ void nes_entities_init_stage(nes_entity_mgr_t *mgr, const uint8_t *enemy_data,
         } else if (eid == 0x08) {
             add_entity(mgr, ENT_BULLET, wx, wy, -0x0180, 0);
         } else if (eid == 0x0A || eid == 0x0B || eid == 0x14) {
-            add_entity(mgr, ENT_CHEEP, wx, wy, -0x0070, 0);
+            int32_t cvx = (eid == 0x0A) ? -0x00A0 : (eid == 0x14 ? -0x00C0 : -0x0060);
+            add_entity_sub(mgr, ENT_CHEEP, eid, wx, (eid == 0x14) ? 224 : wy, cvx, (eid == 0x14) ? -(0x03C0) : 0, 0);
         } else if (eid == 0x0C) {
             add_entity(mgr, ENT_PODOBOO, wx, 216, 0, 0);
         } else if (eid == 0x0D) {
@@ -108,9 +117,10 @@ void nes_entities_init_stage(nes_entity_mgr_t *mgr, const uint8_t *enemy_data,
         } else if (eid == 0x12) {
             add_entity(mgr, ENT_SPINY, wx, wy, -0x0080, 0);
         } else if (eid >= 0x1B && eid <= 0x22) {
-            add_entity(mgr, ENT_FIREBAR, wx, wy, 0, 0);
+            add_entity_sub(mgr, ENT_FIREBAR, eid, wx, wy, 0, 0, 0);
         } else if (eid >= 0x24 && eid <= 0x2A) {
-            add_entity(mgr, ENT_PLATFORM, wx, wy, 0x0060, 0);
+            int vert = (eid == 0x25 || eid == 0x26 || eid == 0x27);
+            add_entity_sub(mgr, ENT_PLATFORM, eid, wx, wy, vert ? 0 : 0x0060, vert ? 0x0060 : 0, 0);
         } else if (eid == 0x2D) {
             add_entity(mgr, ENT_BOWSER, wx, 152, -0x0040, 0);
         } else if (eid == 0x2F) {
@@ -159,7 +169,19 @@ void nes_entities_spawn_brick_debris(nes_entity_mgr_t *mgr, int col, int row)
 
 void nes_entities_spawn_npc(nes_entity_mgr_t *mgr, int wx, int wy, int is_peach)
 {
-    add_entity(mgr, ENT_TOAD_PEACH, wx, wy, is_peach, 1);
+    add_entity_sub(mgr, ENT_TOAD_PEACH, (uint8_t)is_peach, wx, wy, 0, 0, 1);
+}
+
+void nes_entities_spawn_popup(nes_entity_mgr_t *mgr, int wx, int wy, uint16_t val)
+{
+    uint8_t code = 1; /* 100 */
+    if (val == 1)         code = 0; /* 1UP */
+    else if (val == 200)  code = 2;
+    else if (val == 400)  code = 3;
+    else if (val == 500)  code = 4;
+    else if (val == 800)  code = 5;
+    else if (val >= 1000) code = 6;
+    add_entity_sub(mgr, ENT_SCORE_POPUP, code, wx, wy, 0, -(0x0080), 1);
 }
 
 /* 16-entry signed sin LUT scaled by 16 for Firebar rotation */
@@ -176,15 +198,16 @@ static int is_walking_enemy(uint8_t t)
 }
 
 void nes_entities_update(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
-                         int cam_x, int32_t mario_x, int32_t mario_y, int32_t *mario_vy,
-                         int *on_ground, int *is_big, int *star_timer,
+                         int cam_x, int32_t *mario_x, int32_t *mario_y, int32_t *mario_vy,
+                         int *on_ground, int *is_big, int is_crouching, int *star_timer,
                          uint32_t *score, uint32_t *coins, int *lives,
                          int *player_hurt)
 {
-    int mx = mario_x >> 8;
-    int my = mario_y >> 8;
-    int mario_dy = (*is_big >= 1) ? 24 : 14;
-    int my_hit = (*is_big >= 1) ? (my - 8) : my;
+    int mx = *mario_x >> 8;
+    int my = *mario_y >> 8;
+    int standing_big = (*is_big >= 1 && !is_crouching);
+    int mario_dy = standing_big ? 24 : 14;
+    int my_hit = standing_big ? (my - 8) : my;
 
     for (int i = 0; i < NES_MAX_ENEMIES; i++) {
         nes_entity_t *e = &mgr->list[i];
@@ -222,26 +245,48 @@ void nes_entities_update(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
             continue;
         }
 
+        if (e->type == ENT_SCORE_POPUP) {
+            e->timer++;
+            e->pos_y += e->vel_y;
+            if (e->timer >= 36) e->active = 0;
+            continue;
+        }
+
         if (e->type == ENT_TOAD_PEACH) continue;
 
         if (e->type == ENT_PLATFORM) {
-            e->vel_y++;
-            if ((e->vel_y & 63) == 0) e->vel_x = -e->vel_x;
-            e->pos_x += e->vel_x;
+            e->timer++;
+            int vert = (e->subtype == 0x25 || e->subtype == 0x26 || e->subtype == 0x27);
+            if (e->subtype == 0x29) {
+                /* Falling drop-platform when stepped on */
+                if (e->vel_y > 0) e->pos_y += e->vel_y;
+                if ((e->pos_y >> 8) > 240) { e->active = 0; continue; }
+            } else if (vert) {
+                if ((e->timer & 95) == 0) e->vel_y = -e->vel_y;
+                e->pos_y += e->vel_y;
+            } else {
+                if ((e->timer & 63) == 0) e->vel_x = -e->vel_x;
+                e->pos_x += e->vel_x;
+            }
             int px = e->pos_x >> 8;
             int py = e->pos_y >> 8;
             if (*mario_vy >= 0 && mx + 12 > px && mx + 2 < px + 24 &&
-                my + 16 >= py && my + 16 <= py + 8) {
+                my + 16 >= py && my + 16 <= py + 10) {
                 *mario_vy = 0;
+                *mario_y = (py - 16) << 8;
+                *mario_x += e->vel_x;
                 *on_ground = 1;
+                if (e->subtype == 0x29 && e->vel_y == 0) e->vel_y = 0x0100;
             }
             continue;
         }
 
         if (e->type == ENT_SPRING) {
+            if (e->squished > 0) e->squished--;
             int sy = e->pos_y >> 8;
             if (nes_asm_aabb_overlap(mx, my_hit, ex, sy, 12, mario_dy) && *mario_vy >= 0) {
-                *mario_vy = -(0x0520);
+                e->squished = 8;
+                *mario_vy = -(0x0580);
                 *on_ground = 0;
                 audio_note(0, 587.33f, 120, 1, 95);
             }
@@ -249,10 +294,13 @@ void nes_entities_update(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
         }
 
         if (e->type == ENT_FIREBAR) {
-            e->vel_y++;
-            int angle = (e->vel_y >> 3) & 15;
+            int dir = (e->subtype == 0x1D || e->subtype == 0x1E) ? -1 : 1;
+            int spd = (e->subtype == 0x1C || e->subtype == 0x1E) ? 2 : 1;
+            int balls = (e->subtype >= 0x1F) ? 6 : 5;
+            e->timer++;
+            int angle = ((int)(e->timer >> 3) * spd * dir) & 15;
             int fy_base = e->pos_y >> 8;
-            for (int k = 1; k <= 4; k++) {
+            for (int k = 1; k < balls; k++) {
                 int fx = ex + (s_sin16[(angle + 4) & 15] * k * 6) / 16;
                 int fy = fy_base + (s_sin16[angle] * k * 6) / 16;
                 if (nes_asm_aabb_overlap(mx, my_hit, fx, fy, 10, mario_dy)) {
@@ -343,10 +391,32 @@ void nes_entities_update(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
         }
 
         if (e->type == ENT_CHEEP) {
+            e->timer++;
             e->pos_x += e->vel_x;
-            if (nes_asm_aabb_overlap(mx, my_hit, e->pos_x >> 8, e->pos_y >> 8, 12, mario_dy)) {
-                if (*star_timer > 0) { e->active = 0; *score += 200; }
-                else *player_hurt = 1;
+            if (e->subtype == 0x14) {
+                /* Leaping Cheep-Cheep (2-3 / 7-3 bridge stages) */
+                e->vel_y += 0x0018;
+                e->pos_y += e->vel_y;
+                if ((e->pos_y >> 8) > 236) {
+                    e->pos_y = 228 << 8;
+                    e->vel_y = -(0x03C0);
+                }
+                int ey = e->pos_y >> 8;
+                if (nes_asm_aabb_overlap(mx, my_hit, e->pos_x >> 8, ey, 12, mario_dy)) {
+                    if (*star_timer > 0 || (*mario_vy > 0 && my + 12 <= ey + 8)) {
+                        e->active = 0; *mario_vy = -(0x0240); *score += 200;
+                        nes_entities_spawn_popup(mgr, e->pos_x >> 8, ey, 200);
+                    } else *player_hurt = 1;
+                }
+            } else {
+                /* Underwater Cheep-Cheep gentle sine bob */
+                e->pos_y += (s_sin16[(e->timer >> 3) & 15] << 2);
+                if (nes_asm_aabb_overlap(mx, my_hit, e->pos_x >> 8, e->pos_y >> 8, 12, mario_dy)) {
+                    if (*star_timer > 0) {
+                        e->active = 0; *score += 200;
+                        nes_entities_spawn_popup(mgr, e->pos_x >> 8, e->pos_y >> 8, 200);
+                    } else *player_hurt = 1;
+                }
             }
             continue;
         }
@@ -466,15 +536,15 @@ void nes_entities_update(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
                 }
             }
 
-            /* Hammer Bro periodically throws a hammer toward Mario */
-            if (e->type == ENT_HAMMER_BRO && ((e->pos_x >> 8) & 127) == 0) {
-                add_entity(mgr, ENT_HAMMER, e->pos_x >> 8, (e->pos_y >> 8) - 8,
-                           (mx < (e->pos_x >> 8)) ? -0x0120 : 0x0120, 1);
-                for (int h = NES_MAX_ENEMIES - 1; h >= 0; h--) {
-                    if (mgr->list[h].type == ENT_HAMMER && mgr->list[h].vel_y == 0) {
-                        mgr->list[h].vel_y = -0x0320;
-                        break;
-                    }
+            /* Hammer Bro periodically hops and throws a hammer toward Mario */
+            if (e->type == ENT_HAMMER_BRO) {
+                e->timer++;
+                if ((e->timer % 96u) == 48u) {
+                    add_entity_sub(mgr, ENT_HAMMER, 0, e->pos_x >> 8, (e->pos_y >> 8) - 8,
+                                   (mx < (e->pos_x >> 8)) ? -0x0120 : 0x0120, -0x0320, 1);
+                }
+                if ((e->timer % 160u) == 0 && e->vel_y == 0) {
+                    e->vel_y = -0x0320;
                 }
             }
 
@@ -485,21 +555,25 @@ void nes_entities_update(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
                 if (e->type == ENT_1UP) {
                     e->active = 0;
                     if (lives) (*lives)++;
+                    nes_entities_spawn_popup(mgr, ex, ey, 1);
                     audio_note(1, 659.25f, 80, 1, 100);
                 } else if (e->type == ENT_MUSHROOM || e->type == ENT_FIREFLOWER) {
                     e->active = 0;
                     if (*is_big < 1) *is_big = 1;
                     else if (e->type == ENT_FIREFLOWER) *is_big = 2;
                     *score += 1000;
+                    nes_entities_spawn_popup(mgr, ex, ey, 1000);
                     audio_note(1, 783.99f, 120, 1, 100);
                 } else if (e->type == ENT_STAR) {
                     e->active = 0;
                     *star_timer = 600;
                     *score += 1000;
+                    nes_entities_spawn_popup(mgr, ex, ey, 1000);
                     audio_note(1, 987.77f, 140, 1, 100);
                 } else if (*star_timer > 0) {
                     e->active = 0;
                     *score += 200;
+                    nes_entities_spawn_popup(mgr, ex, ey, 200);
                     audio_note(2, 330.0f, 50, 2, 90);
                 } else if (e->type == ENT_SPINY) {
                     *player_hurt = 1;
@@ -508,6 +582,7 @@ void nes_entities_update(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
                         e->vel_x = (mx < ex) ? 0x0300 : -0x0300;
                         e->pos_x += (mx < ex) ? (8 << 8) : -(8 << 8);
                         *score += 400;
+                        nes_entities_spawn_popup(mgr, ex, ey, 400);
                         audio_note(2, 330.0f, 60, 2, 95);
                     } else if (*mario_vy > 0 && (my + 12) <= (ey + 8)) {
                         e->vel_x = 0;
@@ -521,6 +596,7 @@ void nes_entities_update(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
                         *mario_vy = -(0x0280);
                         *on_ground = 0;
                         *score += 100;
+                        nes_entities_spawn_popup(mgr, ex, ey, 100);
                         audio_note(2, 240.0f, 55, 2, 95);
                         if (e->type == ENT_GOOMBA) {
                             e->squished = 20;
@@ -646,19 +722,37 @@ void nes_entities_render(const nes_entity_mgr_t *mgr, nes_ppu_t *ppu,
                 ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = 0x5B, .attr = 1, .x = (uint8_t)(sx + k * 8) };
             }
         } else if (e->type == ENT_SPRING) {
-            ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = 0x50, .attr = 1, .x = (uint8_t)sx };
+            uint8_t st = e->squished ? 0x51 : 0x50;
+            ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = st, .attr = 1, .x = (uint8_t)sx };
         } else if (e->type == ENT_TOAD_PEACH) {
-            uint8_t t0 = e->vel_x ? 0xBA : 0xB8, t1 = e->vel_x ? 0xBB : 0xB9;
-            uint8_t b0 = e->vel_x ? 0xBE : 0xBC, b1 = e->vel_x ? 0xBF : 0xBD;
-            emit_2x2(ppu, oam_idx, sx, sy, t0, t1, b0, b1, 1);
+            /* EnemyGraphicsTable ($E744) idx 27: 0xCD head, 0xCE torso, 0xCF robe (mirrored) */
+            uint8_t pal = e->subtype ? 1 : 2;
+            if (*oam_idx + 6 <= 64) {
+                ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)(sy - 8), .tile = 0xCD, .attr = pal, .x = (uint8_t)sx };
+                ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)(sy - 8), .tile = 0xCD, .attr = pal | NES_OAM_FLIP_H, .x = (uint8_t)(sx + 8) };
+                emit_2x2(ppu, oam_idx, sx, sy, 0xCE, 0xCE, 0xCF, 0xCF, pal);
+                ppu->oam[*oam_idx - 3].attr |= NES_OAM_FLIP_H;
+                ppu->oam[*oam_idx - 1].attr |= NES_OAM_FLIP_H;
+            }
         } else if (e->type == ENT_FIREBAR) {
-            int angle = (e->vel_y >> 3) & 15;
-            for (int k = 0; k <= 4 && *oam_idx < 64; k++) {
+            int dir = (e->subtype == 0x1D || e->subtype == 0x1E) ? -1 : 1;
+            int spd = (e->subtype == 0x1C || e->subtype == 0x1E) ? 2 : 1;
+            int balls = (e->subtype >= 0x1F) ? 6 : 5;
+            int angle = ((int)(e->timer >> 3) * spd * dir) & 15;
+            for (int k = 0; k < balls && *oam_idx < 64; k++) {
                 int fx = sx + (s_sin16[(angle + 4) & 15] * k * 6) / 16;
                 int fy = sy + (s_sin16[angle] * k * 6) / 16;
                 if (fx >= 0 && fx < NES_SCREEN_W && fy >= 0 && fy < NES_SCREEN_H) {
                     ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)fy, .tile = 0x64, .attr = 1, .x = (uint8_t)fx };
                 }
+            }
+        } else if (e->type == ENT_SCORE_POPUP) {
+            static const uint8_t s_pop_l[7] = { 0xFD, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA, 0xF6 };
+            uint8_t tl = s_pop_l[e->subtype < 7 ? e->subtype : 1];
+            uint8_t tr = (e->subtype == 0) ? 0xFE : 0xFB;
+            if (*oam_idx + 2 <= 64) {
+                ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = tl, .attr = 2, .x = (uint8_t)sx };
+                ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = tr, .attr = 2, .x = (uint8_t)(sx + 8) };
             }
         } else if (e->type == ENT_STAR) {
             emit_2x2(ppu, oam_idx, sx, sy, 0xE4, 0xE4, 0xE4, 0xE4, 1);
