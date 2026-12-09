@@ -3,9 +3,11 @@
  */
 #include "romtabs.h"
 #include "menu_ui.h"
+#include "bm/png.h"
 #include "drivers/timer.h"
 #include "fs/fat.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -108,6 +110,59 @@ rom_entry_t *romtabs_get(int plat, int i)
     return plat >= 0 && plat < ROM_PLATFORMS && i >= 0 && i < nroms[plat] ? &roms[plat][i] : NULL;
 }
 
+static int is_83_stem(const char *s, int n)
+{
+    if (n < 1 || n > 8)
+        return 0;
+    for (int i = 0; i < n; i++) {
+        const unsigned char c = (unsigned char)s[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || c == '-'))
+            return 0;
+    }
+    return 1;
+}
+
+static uint32_t fnv1a32_ci(const char *s, int n)
+{
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < n; i++) {
+        uint8_t c = (uint8_t)s[i];
+        if (c >= 'A' && c <= 'Z')
+            c += 32;
+        h = (h ^ c) * 16777619u;
+    }
+    return h;
+}
+
+static int try_load_cover(int plat, rom_entry_t *r)
+{
+    const char *slash = strrchr(r->path, '/');
+    const char *stem = slash ? slash + 1 : r->path;
+    const char *dot = strrchr(stem, '.');
+    const int slen = dot ? (int)(dot - stem) : (int)strlen(stem);
+    if (slen <= 0)
+        return 0;
+    char cpath[112];
+    const int n = is_83_stem(stem, slen)
+        ? snprintf(cpath, sizeof cpath, "%s/covers/%.*s.png", dirs[plat], slen, stem)
+        : snprintf(cpath, sizeof cpath, "%s/covers/%08x.png", dirs[plat], (unsigned)fnv1a32_ci(stem, slen));
+    if (n < 0 || (size_t)n >= sizeof cpath)
+        return 0;
+    fat_entry_t e;
+    uint8_t *d = NULL;
+    size_t len = 0;
+    int ok = 0;
+    if (fat_find(cpath, &e) == 0 && !e.is_dir && fat_load(&e, &d, &len) == 0) {
+        uint8_t *rgba = NULL;
+        int w = 0, h = 0;
+        if (png_rgba(d, len, &rgba, &w, &h) == 0 && menu_load_cover(&r->cover, rgba, w, h) == 0)
+            ok = 1;
+        free(rgba);
+        free(d);
+    }
+    return ok;
+}
+
 void romtabs_covers_tick(int plat, int sel, uint32_t until)
 {
     if (plat < 0 || plat >= ROM_PLATFORMS)
@@ -117,7 +172,8 @@ void romtabs_covers_tick(int plat, int sel, uint32_t until)
         const int i = (sel + k) % n;                            /* the selection first, then the ones after it */
         rom_entry_t *r = &roms[plat][i];
         if (!r->cover.px)
-            menu_make_box_cover(&r->cover, r->title, plat == ROM_SNES);
+            if (!try_load_cover(plat, r))
+                menu_make_box_cover(&r->cover, r->title, plat == ROM_SNES);
     }
 }
 
