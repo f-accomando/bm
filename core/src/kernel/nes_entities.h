@@ -47,7 +47,8 @@ typedef enum {
     ENT_FIREBALL,
     ENT_HAMMER,
     ENT_BOWSER_FIRE,
-    ENT_COIN_POP
+    ENT_COIN_POP,
+    ENT_BRICK_DEBRIS
 } nes_entity_type_t;
 
 typedef struct {
@@ -74,6 +75,9 @@ void nes_entities_spawn_powerup(nes_entity_mgr_t *mgr, int col, int row, int pow
 
 /* Spawns a bouncing fireball from Fire Mario. */
 void nes_entities_spawn_fireball(nes_entity_mgr_t *mgr, int wx, int wy, int facing_left);
+
+/* Spawns 4 brick debris shards when Big Mario breaks a brick. */
+void nes_entities_spawn_brick_debris(nes_entity_mgr_t *mgr, int col, int row);
 
 /* Spawns Toad (is_peach=0) or Princess Peach (is_peach=1) at (wx, wy). */
 void nes_entities_spawn_npc(nes_entity_mgr_t *mgr, int wx, int wy, int is_peach);

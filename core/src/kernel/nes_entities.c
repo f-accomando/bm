@@ -137,6 +137,26 @@ void nes_entities_spawn_fireball(nes_entity_mgr_t *mgr, int wx, int wy, int faci
     add_entity(mgr, ENT_FIREBALL, wx, wy, facing_left ? -0x0380 : 0x0380, 1);
 }
 
+void nes_entities_spawn_brick_debris(nes_entity_mgr_t *mgr, int col, int row)
+{
+    int wx = col * 16 + 4;
+    int wy = row * 16 + 32;
+    static const int32_t vxs[4] = { -0x0120, 0x0120, -0x00C0, 0x00C0 };
+    static const int32_t vys[4] = { -0x0380, -0x0380, -0x0240, -0x0240 };
+    for (int k = 0; k < 4; k++) {
+        for (int i = 0; i < NES_MAX_ENEMIES; i++) {
+            if (!mgr->list[i].active) {
+                mgr->list[i] = (nes_entity_t){
+                    .type = ENT_BRICK_DEBRIS, .active = 1, .spawned = 1,
+                    .pos_x = wx << 8, .pos_y = (wy + (k >= 2 ? 8 : 0)) << 8,
+                    .vel_x = vxs[k], .vel_y = vys[k]
+                };
+                break;
+            }
+        }
+    }
+}
+
 void nes_entities_spawn_npc(nes_entity_mgr_t *mgr, int wx, int wy, int is_peach)
 {
     add_entity(mgr, ENT_TOAD_PEACH, wx, wy, is_peach, 1);
@@ -191,6 +211,14 @@ void nes_entities_update(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
             e->vel_y += 0x0028;
             e->pos_y += e->vel_y;
             if (e->vel_y > 0x0200) e->active = 0;
+            continue;
+        }
+
+        if (e->type == ENT_BRICK_DEBRIS) {
+            e->vel_y += 0x0038;
+            e->pos_x += e->vel_x;
+            e->pos_y += e->vel_y;
+            if ((e->pos_y >> 8) > 240) e->active = 0;
             continue;
         }
 
@@ -663,6 +691,9 @@ void nes_entities_render(const nes_entity_mgr_t *mgr, nes_ppu_t *ppu,
             ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = ft, .attr = 1, .x = (uint8_t)sx };
         } else if (e->type == ENT_COIN_POP) {
             ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = 0x60, .attr = 1, .x = (uint8_t)(sx + 4) };
+        } else if (e->type == ENT_BRICK_DEBRIS) {
+            uint8_t rot = ((frame >> 2) & 1) ? NES_OAM_FLIP_H : 0;
+            ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = 0x84, .attr = 1 | rot, .x = (uint8_t)sx };
         }
     }
 }
