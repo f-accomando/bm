@@ -38,14 +38,6 @@ static void apply_terrain_col(nes_level_t *lvl, int col, uint8_t terrain_ctrl,
     uint8_t floor_mt = (area_type == AREA_UNDERWATER) ? MT_SMB_UG_FLOOR :
                        (area_type == AREA_OVERWORLD)  ? MT_SMB_GROUND : MT_SMB_UG_BRICK;
 
-    /* Underwater areas have water waves at row 0 and water body in empty cells */
-    if (area_type == AREA_UNDERWATER) {
-        put_mt(lvl, col, 0, MT_SMB_WATER_TOP, META_NONE);
-        for (int r = 1; r < NES_LEVEL_ROWS; r++) {
-            put_mt(lvl, col, r, MT_SMB_WATER_BODY, META_NONE);
-        }
-    }
-
     for (int r = 0; r < 8; r++) {
         if (ceil_mask & (1u << r)) {
             put_mt(lvl, col, r, ceil_mt, META_NONE);
@@ -59,64 +51,31 @@ static void apply_terrain_col(nes_level_t *lvl, int col, uint8_t terrain_ctrl,
 }
 
 /*
- * Applies SMB1's 48-column cyclic BackSceneryData ($92FA) to column `col`.
- *   scenery_style 1: Clouds (high & low), Hills, Bushes
- *   scenery_style 2: Clouds & Trees
- *   scenery_style 3: Clouds, Trees & Fences
+ * Applies SMB1's exact 6502 DrawBackScenery / DrawForeScenery ($9410-$946B):
+ *   - BackSceneryData ($92FA) holds 144 bytes indexed by BackSceneryHOffsets ($92F7)
+ *     + (col % 48). High nibble = starting row (0..10); low nibble - 1 = 3-row strip
+ *     in BackSceneryMetatiles ($938A), stopping before ground row 11 (CPY #$0B).
+ *   - ForeSceneryData ($93B1) overlays non-zero rows for water/castle wall/lava-water.
  */
-static void apply_scenery_col(nes_level_t *lvl, int col, uint8_t scenery_style)
+static void apply_scenery_col(nes_level_t *lvl, int col, uint8_t scenery_style, uint8_t fg_style)
 {
-    if (scenery_style == 0 || scenery_style > 3) return;
-    uint8_t code = smb_back_scenery[scenery_style - 1][col % 48];
-    if (code == 0x00) return;
-
-    uint8_t kind = (code >> 4) & 0x0F;
-    uint8_t part = code & 0x0F;
-
-    /* Bushes at row 10 (0x01=L, 0x02=M, 0x03=R) */
-    if (kind == 0x00) {
-        if (part == 1)      put_mt(lvl, col, 10, MT_SMB_BUSH_L, META_NONE);
-        else if (part == 2) put_mt(lvl, col, 10, MT_SMB_BUSH_M, META_NONE);
-        else if (part == 3) put_mt(lvl, col, 10, MT_SMB_BUSH_R, META_NONE);
-    }
-    /* Hills at rows 8..10 (0x11=L, 0x12=Mid/Peak, 0x13=R) */
-    else if (kind == 0x01) {
-        if (part == 1) {
-            put_mt(lvl, col, 10, MT_SMB_HILL_L, META_NONE);
-        } else if (part == 2) {
-            /* Check neighbors in 48-col cycle to pick 3-wide vs 5-wide peak */
-            uint8_t prev = smb_back_scenery[scenery_style - 1][(col + 47) % 48];
-            uint8_t next = smb_back_scenery[scenery_style - 1][(col + 1) % 48];
-            if (prev == 0x11 && next == 0x13) {
-                put_mt(lvl, col, 9,  MT_SMB_HILL_TOP, META_NONE);
-                put_mt(lvl, col, 10, MT_SMB_HILL_SOLID, META_NONE);
-            } else if (prev == 0x11) {
-                put_mt(lvl, col, 9,  MT_SMB_HILL_L, META_NONE);
-                put_mt(lvl, col, 10, MT_SMB_HILL_FILL_L, META_NONE);
-            } else if (next == 0x13) {
-                put_mt(lvl, col, 9,  MT_SMB_HILL_R, META_NONE);
-                put_mt(lvl, col, 10, MT_SMB_HILL_SOLID, META_NONE);
-            } else {
-                put_mt(lvl, col, 8,  MT_SMB_HILL_TOP, META_NONE);
-                put_mt(lvl, col, 9,  MT_SMB_HILL_FILL_R, META_NONE);
-                put_mt(lvl, col, 10, MT_SMB_HILL_FILL_L, META_NONE);
+    if (scenery_style >= 1 && scenery_style <= 3) {
+        uint8_t code = smb_back_scenery_raw[(smb_back_scenery_ofs[scenery_style - 1] + (col % 48)) % 144];
+        if (code != 0) {
+            int row = (code >> 4) & 0x0F;
+            int strip = (code & 0x0F) - 1;
+            if (strip >= 0 && strip < 12) {
+                for (int k = 0; k < 3 && (row + k) < 11; k++) {
+                    uint8_t mt = smb_back_scenery_mt[strip * 3 + k];
+                    if (mt != 0) put_mt(lvl, col, row + k, mt, META_NONE);
+                }
             }
-        } else if (part == 3) {
-            put_mt(lvl, col, 10, MT_SMB_HILL_R, META_NONE);
         }
     }
-    /* High/Mid/Low Clouds (0x4x, 0x5x, 0x8x, 0x9x, 0xAx) */
-    else if (kind == 0x04 || kind == 0x05 || kind == 0x08 || kind == 0x09 || kind == 0x0A) {
-        int r = (kind == 0x05 || kind == 0x09) ? 1 : (kind == 0x08 ? 0 : 2);
-        if (part == 1 || part == 4 || part == 7) {
-            put_mt(lvl, col, r,     MT_SMB_CLOUD_TL, META_NONE);
-            put_mt(lvl, col, r + 1, MT_SMB_CLOUD_BL, META_NONE);
-        } else if (part == 2 || part == 5 || part == 8) {
-            put_mt(lvl, col, r,     MT_SMB_CLOUD_TM, META_NONE);
-            put_mt(lvl, col, r + 1, MT_SMB_CLOUD_BM, META_NONE);
-        } else if (part == 3 || part == 6 || part == 9) {
-            put_mt(lvl, col, r,     MT_SMB_CLOUD_TR, META_NONE);
-            put_mt(lvl, col, r + 1, MT_SMB_CLOUD_BR, META_NONE);
+    if (fg_style >= 1 && fg_style <= 3) {
+        for (int r = 0; r < NES_LEVEL_ROWS; r++) {
+            uint8_t mt = smb_fore_scenery[fg_style - 1][r];
+            if (mt != 0) put_mt(lvl, col, r, mt, META_NONE);
         }
     }
 }
@@ -126,15 +85,33 @@ static void draw_pipe(nes_level_t *lvl, int col, int top_row, int height, uint8_
     uint8_t tag = enterable ? META_PIPE_ENTER : META_NONE;
     put_mt(lvl, col,     top_row, MT_SMB_PIPE_TOP_L, tag);
     put_mt(lvl, col + 1, top_row, MT_SMB_PIPE_TOP_R, tag);
-    for (int r = 1; r < height && (top_row + r) < 11; r++) {
+    for (int r = 1; r < height && (top_row + r) < NES_LEVEL_ROWS; r++) {
         put_mt(lvl, col,     top_row + r, MT_SMB_PIPE_SHAFT_L, META_NONE);
         put_mt(lvl, col + 1, top_row + r, MT_SMB_PIPE_SHAFT_R, META_NONE);
     }
 }
 
-static void draw_castle(nes_level_t *lvl, int col)
+static void draw_reverse_l_pipe(nes_level_t *lvl, int col)
 {
-    /* Classic 5-wide SMB1 end-of-level castle using exact MetatileGraphics IDs */
+    /* Authentic 4-col Reverse-L intro pipe ($9904) leading into 1-2 / 2-2 */
+    for (int r = 1; r < 9; r++) {
+        put_mt(lvl, col + 2, r, MT_SMB_PIPE_SHAFT_L, META_NONE);
+        put_mt(lvl, col + 3, r, MT_SMB_PIPE_SHAFT_R, META_NONE);
+    }
+    put_mt(lvl, col,     9,  MT_SMB_SIDE_PIPE_L, META_PIPE_ENTER);
+    put_mt(lvl, col + 1, 9,  MT_SMB_LPIPE_TOP_L, META_NONE);
+    put_mt(lvl, col + 2, 9,  MT_SMB_LPIPE_TOP_R, META_NONE);
+    put_mt(lvl, col + 3, 9,  MT_SMB_PIPE_SHAFT_R, META_NONE);
+    put_mt(lvl, col,     10, MT_SMB_LPIPE_BOT_L, META_PIPE_ENTER);
+    put_mt(lvl, col + 1, 10, MT_SMB_LPIPE_BOT_R, META_NONE);
+    put_mt(lvl, col + 2, 10, MT_SMB_PIPE_SHAFT_L, META_NONE);
+    put_mt(lvl, col + 3, 10, MT_SMB_PIPE_SHAFT_R, META_NONE);
+}
+
+static void draw_castle(nes_level_t *lvl, int col, int tall_top_row)
+{
+    /* Classic 5-wide SMB1 end-of-level castle (optional tall base below row 6) */
+    (void)tall_top_row;
     for (int dx = 0; dx < 5; dx++) {
         uint8_t r9  = (dx == 2) ? MT_SMB_CASTLE_DOOR_T : MT_SMB_CASTLE_BRICK;
         uint8_t r10 = (dx == 2) ? MT_SMB_CASTLE_DOOR_B : MT_SMB_CASTLE_BRICK;
@@ -154,24 +131,39 @@ void nes_level_decode_area(nes_level_t *lvl, const uint8_t *area_data,
                            nes_area_type_t area_type)
 {
     memset(lvl, 0, sizeof(*lvl));
+    memset(lvl->multi_coin_left, 10, sizeof(lvl->multi_coin_left));
     lvl->area_type = (uint8_t)area_type;
     lvl->axe_col = -1;
     lvl->flag_col = -1;
+    lvl->warp_col = -1;
 
-    /* 1. Parse 2-byte Area Header */
+    /* 1. Parse 2-byte Area Header ($9C5C..$9CA5) */
     uint8_t h0 = area_data[0];
     uint8_t h1 = area_data[1];
     lvl->timer_setting = (h0 >> 6) & 0x03;
-    uint8_t entr       = (h0 >> 3) & 0x07;
-    lvl->bg_color      = h0 & 0x07;
+    lvl->entrance_mode = (h0 >> 3) & 0x07;
+    uint8_t low3       = h0 & 0x07;
+    if (low3 < 4) {
+        lvl->fg_scenery = low3;
+        lvl->bg_color   = 0;
+    } else {
+        lvl->fg_scenery = 0;
+        lvl->bg_color   = low3;
+    }
     lvl->area_style    = (h1 >> 6) & 0x03;
     uint8_t scenery    = (h1 >> 4) & 0x03;
     uint8_t terrain    = h1 & 0x0F;
-    lvl->start_row     = (entr <= 1) ? 2 : 9;
+    lvl->start_row     = (lvl->entrance_mode <= 1) ? 2 : 9;
 
-    /* 2. Pre-scan terrain/bg changes (y == 14) per column, then paint terrain & scenery */
+    /* 2. Pre-scan y == 14 terrain/scenery/fg/bg changes across columns */
     uint8_t col_terrain[NES_LEVEL_MAX_COLS];
-    for (int c = 0; c < NES_LEVEL_MAX_COLS; c++) col_terrain[c] = terrain;
+    uint8_t col_scenery[NES_LEVEL_MAX_COLS];
+    uint8_t col_fg[NES_LEVEL_MAX_COLS];
+    for (int c = 0; c < NES_LEVEL_MAX_COLS; c++) {
+        col_terrain[c] = terrain;
+        col_scenery[c] = scenery;
+        col_fg[c]      = lvl->fg_scenery;
+    }
 
     int page = 0;
     const uint8_t *p = area_data + 2;
@@ -184,18 +176,27 @@ void nes_level_decode_area(nes_level_t *lvl, const uint8_t *area_data,
         uint8_t obj = b1 & 0x7F;
         if (y == 13 && (obj & 0x40) == 0) {
             page = obj & 0x1F;
-        } else if (y == 14 && (obj & 0x40) == 0) {
+        } else if (y == 14) {
             int col = page * 16 + x_in_page;
-            uint8_t new_t = obj & 0x0F;
-            for (int c = col; c < NES_LEVEL_MAX_COLS; c++) col_terrain[c] = new_t;
+            if ((obj & 0x40) == 0) {
+                uint8_t new_t = obj & 0x0F;
+                uint8_t new_s = (obj >> 4) & 0x03;
+                for (int c = col; c < NES_LEVEL_MAX_COLS; c++) {
+                    col_terrain[c] = new_t;
+                    col_scenery[c] = new_s;
+                }
+            } else {
+                uint8_t v = obj & 0x07;
+                uint8_t nf = (v < 4) ? v : 0;
+                if (v >= 4 && lvl->bg_color == 0) lvl->bg_color = v;
+                for (int c = col; c < NES_LEVEL_MAX_COLS; c++) col_fg[c] = nf;
+            }
         }
     }
 
     for (int c = 0; c < NES_LEVEL_MAX_COLS; c++) {
+        apply_scenery_col(lvl, c, col_scenery[c], col_fg[c]);
         apply_terrain_col(lvl, c, col_terrain[c], area_type);
-        if (area_type == AREA_OVERWORLD) {
-            apply_scenery_col(lvl, c, scenery);
-        }
     }
 
     /* 3. Decode all 2-byte AreaParser objects until 0xFD */
@@ -228,40 +229,69 @@ void nes_level_decode_area(nes_level_t *lvl, const uint8_t *area_data,
                 put_mt(lvl, col, y, MT_SMB_EMPTY, META_HIDDEN_COIN);
             } else if (obj == 0x03) {
                 put_mt(lvl, col, y, MT_SMB_EMPTY, META_HIDDEN_1UP);
-            } else if (obj >= 0x04 && obj <= 0x08) {
-                static const uint8_t brick_tags[5] = {
-                    META_BRICK_MUSH, META_BRICK_MUSH, META_BRICK_STAR,
+            } else if (obj == 0x04) {
+                uint8_t bmt = (area_type == AREA_OVERWORLD) ? MT_SMB_BRICK : MT_SMB_UG_BRICK;
+                put_mt(lvl, col, y, bmt, META_BRICK_VINE);
+            } else if (obj >= 0x05 && obj <= 0x08) {
+                static const uint8_t brick_tags[4] = {
+                    META_BRICK_MUSH, META_BRICK_STAR,
                     META_BRICK_10COIN, META_BRICK_1UP
                 };
                 uint8_t bmt = (area_type == AREA_OVERWORLD) ? MT_SMB_BRICK : MT_SMB_UG_BRICK;
-                put_mt(lvl, col, y, bmt, brick_tags[obj - 0x04]);
+                put_mt(lvl, col, y, bmt, brick_tags[obj - 0x05]);
             } else if (obj == 0x09) {
-                put_mt(lvl, col, y, MT_SMB_SIDE_PIPE_L, META_PIPE_ENTER);
-                put_mt(lvl, col + 1, y, MT_SMB_SIDE_PIPE_R, META_PIPE_ENTER);
+                put_mt(lvl, col,     y,     MT_SMB_SIDE_PIPE_L, META_PIPE_ENTER);
+                put_mt(lvl, col + 1, y,     MT_SMB_SIDE_PIPE_R, META_PIPE_ENTER);
+                put_mt(lvl, col,     y + 1, MT_SMB_LPIPE_BOT_L, META_PIPE_ENTER);
+                put_mt(lvl, col + 1, y + 1, MT_SMB_LPIPE_BOT_R, META_PIPE_ENTER);
             } else if (obj == 0x0A) {
                 put_mt(lvl, col, y, MT_SMB_USED_BLOCK, META_NONE);
             } else if (obj == 0x0B) {
-                put_mt(lvl, col, y, MT_SMB_EMPTY, META_SPRING);
+                put_mt(lvl, col, y,     MT_SMB_SPRING_T, META_SPRING);
+                put_mt(lvl, col, y + 1, MT_SMB_SPRING_B, META_SPRING);
+            } else if (obj == 0x0C) {
+                draw_reverse_l_pipe(lvl, col);
             } else if ((obj & 0xF0) == 0x10) {
-                /* Island / Mushroom / Cannon platform */
+                /* AreaStyle-dependent platform / cannon ($95C0) */
                 int len = (obj & 0x0F) + 1;
                 if (lvl->area_style == 2) {
                     /* Bullet Bill Cannon */
                     put_mt(lvl, col, y, MT_SMB_CANNON_TOP, META_NONE);
                     if (len > 1) put_mt(lvl, col, y + 1, MT_SMB_CANNON_MID, META_NONE);
-                    for (int r = 2; r < len && (y + r) < 11; r++) {
+                    for (int r = 2; r < len && (y + r) < NES_LEVEL_ROWS; r++) {
                         put_mt(lvl, col, y + r, MT_SMB_CANNON_BASE, META_NONE);
                     }
-                } else {
-                    /* Mushroom / Tree platform + stem */
+                    if (lvl->num_cannons < 16) {
+                        lvl->cannon_col[lvl->num_cannons] = (uint8_t)col;
+                        lvl->cannon_row[lvl->num_cannons] = (uint8_t)y;
+                        lvl->num_cannons++;
+                    }
+                } else if (lvl->area_style == 3) {
+                    for (int i = 0; i < len; i++) {
+                        put_mt(lvl, col + i, y, MT_SMB_CLOUD_BLOCK, META_NONE);
+                    }
+                } else if (lvl->area_style == 1) {
+                    /* Giant Mushroom platform + narrow stem */
                     for (int i = 0; i < len; i++) {
                         uint8_t pm = (i == 0) ? MT_SMB_MUSH_L :
                                      (i == len - 1) ? MT_SMB_MUSH_R : MT_SMB_MUSH_M;
                         put_mt(lvl, col + i, y, pm, META_NONE);
                     }
                     int stem_col = col + len / 2;
-                    for (int r = y + 1; r < 11; r++) {
+                    for (int r = y + 1; r < NES_LEVEL_ROWS; r++) {
                         put_mt(lvl, stem_col, r, MT_SMB_TREE_TRUNK, META_NONE);
+                    }
+                } else {
+                    /* Green Tree platform + wide bark trunk */
+                    for (int i = 0; i < len; i++) {
+                        uint8_t pm = (i == 0) ? MT_SMB_TREE_L :
+                                     (i == len - 1) ? MT_SMB_TREE_M : MT_SMB_TREE_TOP;
+                        put_mt(lvl, col + i, y, pm, META_NONE);
+                    }
+                    for (int i = 1; i < len - 1; i++) {
+                        for (int r = y + 1; r < NES_LEVEL_ROWS; r++) {
+                            put_mt(lvl, col + i, r, (r == y + 1) ? MT_SMB_BARK_TOP : MT_SMB_BARK, META_NONE);
+                        }
                     }
                 }
             } else if ((obj & 0xF0) == 0x20) {
@@ -281,7 +311,8 @@ void nes_level_decode_area(nes_level_t *lvl, const uint8_t *area_data,
                 for (int i = 0; i < h; i++) put_mt(lvl, col, y + i, bmt, META_BRICK);
             } else if ((obj & 0xF0) == 0x60) {
                 int h = (obj & 0x0F) + 1;
-                for (int i = 0; i < h; i++) put_mt(lvl, col, y + i, MT_SMB_SOLID_BLOCK, META_NONE);
+                uint8_t smt = (area_type == AREA_UNDERWATER) ? MT_SMB_CORAL : MT_SMB_SOLID_BLOCK;
+                for (int i = 0; i < h; i++) put_mt(lvl, col, y + i, smt, META_NONE);
             } else if ((obj & 0xF0) == 0x70) {
                 int h = (obj & 0x07) + 1;
                 draw_pipe(lvl, col, y, h, (obj & 0x08) != 0);
@@ -290,14 +321,19 @@ void nes_level_decode_area(nes_level_t *lvl, const uint8_t *area_data,
             int len = (obj & 0x0F) + 1;
             uint8_t sub = obj & 0xF0;
             if (sub == 0x00) {
-                /* Pit / hole in floor */
+                /* Pit / hole in floor (clear bush/lava rows 10..12) */
                 for (int i = 0; i < len; i++) {
-                    put_mt(lvl, col + i, 11, MT_SMB_EMPTY, META_NONE);
-                    put_mt(lvl, col + i, 12, MT_SMB_EMPTY, META_NONE);
+                    for (int r = 10; r < NES_LEVEL_ROWS; r++) put_mt(lvl, col + i, r, MT_SMB_EMPTY, META_NONE);
                 }
+            } else if (sub == 0x10) {
+                /* Horizontal balance lift rope */
+                for (int i = 0; i < len; i++) put_mt(lvl, col + i, 1, MT_SMB_BALANCE_ROPE, META_NONE);
             } else if (sub == 0x20 || sub == 0x30 || sub == 0x40) {
                 int row = (sub == 0x20) ? 7 : (sub == 0x30) ? 8 : 10;
-                for (int i = 0; i < len; i++) put_mt(lvl, col + i, row, MT_SMB_BRIDGE, META_BRIDGE);
+                for (int i = 0; i < len; i++) {
+                    if (row > 0) put_mt(lvl, col + i, row - 1, MT_SMB_BRIDGE_ROPE, META_NONE);
+                    put_mt(lvl, col + i, row, MT_SMB_BRIDGE, META_BRIDGE);
+                }
             } else if (sub == 0x50) {
                 /* Water / lava pool */
                 for (int i = 0; i < len; i++) {
@@ -311,7 +347,7 @@ void nes_level_decode_area(nes_level_t *lvl, const uint8_t *area_data,
             }
         } else if (y == 13) {
             if (obj == 0x40) {
-                draw_pipe(lvl, col, 9, 2, 1);
+                draw_reverse_l_pipe(lvl, col);
             } else if (obj == 0x41) {
                 lvl->flag_col = col;
                 put_mt(lvl, col, 1, MT_SMB_FLAGPOLE_TOP, META_FLAGPOLE);
@@ -330,10 +366,16 @@ void nes_level_decode_area(nes_level_t *lvl, const uint8_t *area_data,
                     put_mt(lvl, col + i, 11, MT_SMB_EMPTY, META_NONE);
                     put_mt(lvl, col + i, 12, MT_SMB_EMPTY, META_NONE);
                 }
+            } else if (obj == 0x45 || obj == 0x46 || obj == 0x47) {
+                if (obj == 0x45) lvl->warp_col = col;
+                if (lvl->num_scroll_stops < 4) lvl->scroll_stop_cols[lvl->num_scroll_stops++] = col;
             }
         } else if (y == 15) {
             uint8_t sub = obj & 0xF0;
-            if (sub == 0x30) {
+            if (sub == 0x00 || sub == 0x10) {
+                uint8_t rmt = (sub == 0x00) ? MT_SMB_ROPE : MT_SMB_BALANCE_ROPE;
+                for (int r = 0; r < NES_LEVEL_ROWS; r++) put_mt(lvl, col, r, rmt, META_NONE);
+            } else if (sub == 0x30) {
                 int h = (obj & 0x0F) + 1;
                 if (h > 9) h = 9;
                 for (int step = 0; step < h; step++) {
@@ -343,9 +385,11 @@ void nes_level_decode_area(nes_level_t *lvl, const uint8_t *area_data,
                     }
                 }
             } else if (sub == 0x20) {
-                draw_castle(lvl, col);
+                draw_castle(lvl, col, obj & 0x0F);
             } else if (sub == 0x40) {
-                draw_pipe(lvl, col, 9, 2, 1);
+                int h = (obj & 0x07) + 1;
+                if (h < 2) h = 2;
+                draw_pipe(lvl, col, 11 - h, h, 1);
             }
         }
     }
@@ -385,14 +429,26 @@ void nes_level_stream_col(const nes_level_t *lvl, nes_ppu_t *ppu, int col)
 int nes_level_is_solid(const nes_level_t *lvl, int col, int row)
 {
     if (col < 0 || col >= lvl->width_cols) return 1;
-    if (row < 0 || row >= NES_LEVEL_ROWS) return 0;
+    if (row < 0) return (lvl->grid[0][col] == MT_SMB_UG_BRICK || lvl->grid[0][col] == MT_SMB_GROUND);
+    if (row >= NES_LEVEL_ROWS) return 0;
     uint8_t mt = lvl->grid[row][col];
-    /* Authentic SMB1 solid metatile ranges: pipes/cannons/platforms (0x10..0x21),
-     * bricks/ground/blocks/bridges/coral (0x4D..0x6D), ?/used blocks (0xC0,0xC1,0xC4). */
-    if (mt >= 0x10 && mt <= 0x21) return 1;
+    /* Authentic SMB1 solid metatile ranges: tree tops/pipes/cannons/platforms (0x0D..0x21),
+     * bricks/ground/blocks/bridges/coral/jumpspring (0x4D, 0x51..0x6C), cloud (0x88), ?/used (0xC0,0xC1,0xC4). */
+    if (mt >= 0x0D && mt <= 0x21) return 1;
     if (mt == MT_SMB_CORAL) return 1;
     if (mt >= 0x51 && mt <= 0x6C) return 1;
+    if (mt == MT_SMB_CLOUD_BLOCK) return 1;
     if (mt == MT_SMB_QBLOCK || mt == 0xC1 || mt == MT_SMB_USED_BLOCK) return 1;
+    return 0;
+}
+
+int nes_level_is_bumpable(const nes_level_t *lvl, int col, int row)
+{
+    if (nes_level_is_solid(lvl, col, row)) return 1;
+    if (col >= 0 && col < lvl->width_cols && row >= 0 && row < NES_LEVEL_ROWS) {
+        uint8_t tag = lvl->meta[row][col];
+        if (tag == META_HIDDEN_COIN || tag == META_HIDDEN_1UP) return 1;
+    }
     return 0;
 }
 

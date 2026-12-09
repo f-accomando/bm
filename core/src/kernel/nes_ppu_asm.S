@@ -85,12 +85,12 @@ nes_asm_draw_bg_span:
 
 /* ----------------------------------------------------------------------------
  * void nes_asm_player_apply_gravity(nes_player_phys_t *p, int jump_held);
- *   r0 = pointer to struct { int32_t pos_y; int32_t vel_y; }
- *   r1 = jump_held (1 if A/Jump held, 0 otherwise)
+ *   r0 = p ([pos_y, vel_y, grav_hold, grav_fall, jump_latch]), r1 = jump_held
  *
- * Didactic comparison vs 6502 (SMB1 variable-height jump):
- *   If rising (vel_y < 0) and jump_held != 0, apply low gravity (+0x16).
- *   Otherwise apply normal gravity (+0x38), clamped at +0x0480 (4.5 px/frame).
+ * Authentic SMB1 3-tier variable-height jump with release latch:
+ *   - Once jump_held == 0 in mid-air, jump_latch is set to 1 until landing
+ *     so re-pressing A cannot reduce gravity mid-flight.
+ *   - Uses p->grav_hold when vel_y < 0 and jump_latch == 0; else p->grav_fall.
  * -------------------------------------------------------------------------- */
     .global nes_asm_player_apply_gravity
     .type   nes_asm_player_apply_gravity, %function
@@ -98,11 +98,20 @@ nes_asm_player_apply_gravity:
     ldr     r2, [r0, #0]            @ r2 = p->pos_y
     ldr     r3, [r0, #4]            @ r3 = p->vel_y
 
-    mov     r12, #0x68              @ SMB1 normal/falling gravity (+0x68)
+    cmp     r1, #0                  @ jump_held == 0?
+    moveq   r12, #1
+    streq   r12, [r0, #16]          @ latch release until next jump/bounce
+
+    ldr     r12, [r0, #12]          @ default r12 = p->grav_fall
+    cmp     r12, #0
+    moveq   r12, #0x70              @ safety fallback
     cmp     r3, #0                  @ rising (vel_y < 0)?
     bge     .Lgrav_apply
-    cmp     r1, #0                  @ jump_held != 0?
-    movne   r12, #0x20              @ if rising AND jump_held, low gravity (+0x20)
+    ldr     r1, [r0, #16]           @ check p->jump_latch
+    cmp     r1, #0
+    ldreq   r12, [r0, #8]           @ if rising AND unlatched, use p->grav_hold
+    cmp     r12, #0
+    moveq   r12, #0x20
 .Lgrav_apply:
 
     add     r3, r3, r12             @ vel_y += gravity
@@ -117,21 +126,23 @@ nes_asm_player_apply_gravity:
 
 
 /* ----------------------------------------------------------------------------
- * void nes_asm_player_move_x(int32_t *pos_x, int32_t *vel_x, int32_t dir, int run_held);
- *   r0 = pos_x, r1 = vel_x, r2 = dir (-1/0/+1), r3 = run_held (0/1)
+ * void nes_asm_player_move_x(int32_t *pos_x, int32_t *vel_x, int32_t dir, int flags);
+ *   r0 = pos_x, r1 = vel_x, r2 = dir (-1/0/+1), r3 = flags (bit0=run, bit1=on_ground)
  * -------------------------------------------------------------------------- */
     .global nes_asm_player_move_x
     .type   nes_asm_player_move_x, %function
 nes_asm_player_move_x:
     push    {r4, r5, lr}
-    mov     r5, r3                  @ r5 = run_held
+    mov     r5, r3                  @ r5 = flags
     ldr     r3, [r1]                @ r3 = *vel_x
 
     cmp     r2, #0
     bgt     .Laccel_right
     blt     .Laccel_left
 
-    /* dir == 0: SMB1 coasting friction (0x0D) */
+    /* dir == 0: SMB1 coasting friction (0x0D) ONLY when on_ground (bit 1 set) */
+    tst     r5, #2
+    beq     .Lmove_apply
     cmp     r3, #0x0D
     subgt   r3, r3, #0x0D
     bgt     .Lmove_apply
@@ -142,14 +153,18 @@ nes_asm_player_move_x:
 
 .Laccel_right:
     cmp     r3, #0                  @ skidding (vel_x < 0 while pressing right)?
-    movlt   r4, #0x28               @ SMB1 skid deceleration (+0x28)
-    blt     .Lapply_right_spd
-    cmp     r5, #0
-    movne   r4, #0x16               @ SMB1 run accel (+0x16)
-    moveq   r4, #0x0E               @ SMB1 walk accel (+0x0E)
+    bge     .Lwalk_right
+    tst     r5, #2
+    movne   r4, #0x1A               @ ground skid decel (+0x1A)
+    moveq   r4, #0x0E               @ gentler air reverse
+    b       .Lapply_right_spd
+.Lwalk_right:
+    tst     r5, #1
+    movne   r4, #0x0F               @ SMB1 run accel (+0x0F)
+    moveq   r4, #0x0A               @ SMB1 walk accel (+0x0A)
 .Lapply_right_spd:
     add     r3, r3, r4
-    cmp     r5, #0
+    tst     r5, #1
     movne   r4, #0x0290             @ max run speed (2.56 px/frame)
     moveq   r4, #0x0190             @ max walk speed (1.56 px/frame)
     cmp     r3, r4
@@ -158,14 +173,18 @@ nes_asm_player_move_x:
 
 .Laccel_left:
     cmp     r3, #0                  @ skidding (vel_x > 0 while pressing left)?
-    movgt   r4, #0x28               @ SMB1 skid deceleration (-0x28)
-    bgt     .Lapply_left_spd
-    cmp     r5, #0
-    movne   r4, #0x16
+    ble     .Lwalk_left
+    tst     r5, #2
+    movne   r4, #0x1A               @ ground skid decel (-0x1A)
     moveq   r4, #0x0E
+    b       .Lapply_left_spd
+.Lwalk_left:
+    tst     r5, #1
+    movne   r4, #0x0F
+    moveq   r4, #0x0A
 .Lapply_left_spd:
     sub     r3, r3, r4
-    cmp     r5, #0
+    tst     r5, #1
     movne   r4, #0x0290
     moveq   r4, #0x0190
     rsb     r4, r4, #0              @ -max_speed

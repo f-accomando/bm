@@ -33,6 +33,7 @@ typedef enum {
     ENT_HAMMER_BRO,
     ENT_LAKITU,
     ENT_SPINY,
+    ENT_SPINY_EGG,
     ENT_BULLET,
     ENT_PODOBOO,
     ENT_PLATFORM,
@@ -44,6 +45,7 @@ typedef enum {
     ENT_MUSHROOM,
     ENT_1UP,
     ENT_FIREFLOWER,
+    ENT_VINE,
     ENT_FIREBALL,
     ENT_HAMMER,
     ENT_BOWSER_FIRE,
@@ -52,21 +54,39 @@ typedef enum {
     ENT_SCORE_POPUP
 } nes_entity_type_t;
 
+/* SFX triggers emitted by entity interactions */
+enum {
+    NES_SFX_NONE = 0,
+    NES_SFX_STOMP,
+    NES_SFX_KICK,
+    NES_SFX_POWERUP_GET,
+    NES_SFX_1UP_GET,
+    NES_SFX_BOWSER_FLAME,
+    NES_SFX_BUMP_KILL
+};
+
 typedef struct {
-    uint8_t type;       /* nes_entity_type_t */
-    uint8_t subtype;    /* Original ROM eid / popup code / direction */
-    uint8_t active;     /* 1 = exists in level */
-    uint8_t spawned;    /* 1 = entered camera window and is updating */
-    uint8_t squished;   /* >0 = countdown frames for squished Goomba / spring */
-    uint16_t timer;     /* Per-entity AI / animation / lifetime counter */
-    int32_t pos_x;      /* 24.8 fixed point */
-    int32_t pos_y;      /* 24.8 fixed point */
-    int32_t vel_x;      /* 24.8 fixed point */
-    int32_t vel_y;      /* 24.8 fixed point */
+    uint8_t  type;       /* nes_entity_type_t */
+    uint8_t  subtype;    /* Original ROM eid / shell species (0=G,1=R,2=Buzzy) / popup */
+    uint8_t  active;     /* 1 = exists in level */
+    uint8_t  spawned;    /* 1 = entered camera window and is updating */
+    uint8_t  squished;   /* >0 = countdown frames for squished Goomba / kick cooldown */
+    uint8_t  emerge;     /* >0 = rising 16 px from inside bumped block */
+    uint8_t  flipped;    /* 1 = upside-down death arc (NES_OAM_FLIP_V) */
+    uint8_t  hp;         /* Hit points (Bowser = 5) */
+    uint16_t timer;      /* Per-entity AI / animation / lifetime counter */
+    int16_t  home_x;     /* Origin X for Piranha / Paratroopa / Platforms */
+    int16_t  home_y;     /* Origin Y for Piranha / Paratroopa / Platforms */
+    int32_t  pos_x;      /* 24.8 fixed point */
+    int32_t  pos_y;      /* 24.8 fixed point */
+    int32_t  vel_x;      /* 24.8 fixed point */
+    int32_t  vel_y;      /* 24.8 fixed point */
 } nes_entity_t;
 
 typedef struct {
     nes_entity_t list[NES_MAX_ENEMIES];
+    uint8_t      stomp_chain;  /* Reset on_ground: 100,200,400,500,800,1000,2000,4000,5000,8000,1UP */
+    uint16_t     cannon_timer; /* Shared Bill Blaster firing cadence */
 } nes_entity_mgr_t;
 
 /* Populates enemies from authentic SMB1 enemy_data bytes (terminated by 0xFF). */
@@ -85,8 +105,22 @@ void nes_entities_spawn_brick_debris(nes_entity_mgr_t *mgr, int col, int row);
 /* Spawns Toad (is_peach=0) or Princess Peach (is_peach=1) at (wx, wy). */
 void nes_entities_spawn_npc(nes_entity_mgr_t *mgr, int wx, int wy, int is_peach);
 
-/* Spawns a floating score popup (val: 100, 200, 400, 500, 800, 1000, or 1 for 1UP). */
+/* Spawns a floating score popup (val: 100..8000, or 1 for 1UP). */
 void nes_entities_spawn_popup(nes_entity_mgr_t *mgr, int wx, int wy, uint16_t val);
+
+/* Spawns a climbing vine rising from brick (col, row). */
+void nes_entities_spawn_vine(nes_entity_mgr_t *mgr, int col, int row);
+
+/* Handles enemy flip-kills and mushroom bounces when block (col, row) is bumped. */
+void nes_entities_on_block_bump(nes_entity_mgr_t *mgr, int col, int row,
+                                uint32_t *score, int *lives);
+
+/* Returns number of currently active Mario fireballs (ROM caps at 2). */
+int nes_entities_count_fireballs(const nes_entity_mgr_t *mgr);
+
+/* Fires Bullet Bills from visible Bill Blaster cannons on a ROM cadence. */
+void nes_entities_update_cannons(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
+                                 int cam_x, int32_t mario_x);
 
 /*
  * Updates all spawned entities (waking dormant ones at cam_x + 272).
@@ -96,7 +130,7 @@ void nes_entities_update(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
                          int cam_x, int32_t *mario_x, int32_t *mario_y, int32_t *mario_vy,
                          int *on_ground, int *is_big, int is_crouching, int *star_timer,
                          uint32_t *score, uint32_t *coins, int *lives,
-                         int *player_hurt);
+                         int *player_hurt, int *climbing_vine, uint8_t *sfx_event);
 
 /* Appends active, visible entity sprites to NativePPU OAM starting at *oam_idx. */
 void nes_entities_render(const nes_entity_mgr_t *mgr, nes_ppu_t *ppu,

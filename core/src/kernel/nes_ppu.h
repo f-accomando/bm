@@ -87,8 +87,11 @@ typedef struct {
  * 6502 (8-bit ADC) vs ARM1176 (32-bit ADD + conditional MOVGT) in nes_ppu_asm.S.
  */
 typedef struct {
-    int32_t pos_y;  /* Vertical position in 24.8 fixed point (pixel = pos_y >> 8) */
-    int32_t vel_y;  /* Vertical velocity in 24.8 fixed point */
+    int32_t pos_y;       /* Vertical position in 24.8 fixed point (pixel = pos_y >> 8) */
+    int32_t vel_y;       /* Vertical velocity in 24.8 fixed point */
+    int32_t grav_hold;   /* Active rising gravity while A held (e.g. 0x20, 0x1E, 0x28) */
+    int32_t grav_fall;   /* Falling / released-A gravity (e.g. 0x70, 0x60, 0x90) */
+    int32_t jump_latch;  /* 1 once A is released in mid-air (prevents A-repress cheat) */
 } nes_player_phys_t;
 
 /* Initializes the PPU state with default Mario-style sky/ground palettes. */
@@ -132,17 +135,25 @@ void nes_asm_player_apply_gravity(nes_player_phys_t *p, int jump_held);
 /*
  * Updates horizontal velocity and position in 24.8 fixed point:
  *   dir = -1 (left), 0 (coast/friction), +1 (right).
- *   run_held = 1 (B button held: max speed 0x0280), 0 (walk: max 0x0180).
+ *   flags: bit 0 = run_held (max 0x0290 vs 0x0190), bit 1 = on_ground (friction only on ground).
  */
-void nes_asm_player_move_x(int32_t *pos_x, int32_t *vel_x, int32_t dir, int run_held);
+void nes_asm_player_move_x(int32_t *pos_x, int32_t *vel_x, int32_t dir, int flags);
 
 /*
  * Fast 2D AABB overlap check written in ARMv6 ASM with variable (max_dx, max_dy)
- * thresholds (supports Small Mario 12x14, Big Mario 12x26, Bowser 20x20, Fireball 8x8).
- * Returns 1 if |ax - bx| < max_dx && |ay - by| < max_dy, 0 otherwise.
+ * thresholds. Returns 1 if |ax - bx| < max_dx && |ay - by| < max_dy, 0 otherwise.
  */
 int nes_asm_aabb_overlap(int32_t ax, int32_t ay, int32_t bx, int32_t by,
                          int32_t max_dx, int32_t max_dy);
+
+/* Exact top-left bounding box overlap built on top of nes_asm_aabb_overlap */
+static inline int nes_aabb_hit(int32_t x1, int32_t y1, int32_t w1, int32_t h1,
+                               int32_t x2, int32_t y2, int32_t w2, int32_t h2)
+{
+    return nes_asm_aabb_overlap(x1 * 2 + w1, y1 * 2 + h1,
+                                x2 * 2 + w2, y2 * 2 + h2,
+                                w1 + w2, h1 + h2);
+}
 
 /*
  * Hides all OAM sprites by setting oam[i].y = 0xF8 using post-indexed STRB.
