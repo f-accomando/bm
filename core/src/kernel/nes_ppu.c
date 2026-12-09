@@ -234,62 +234,45 @@ void nes_ppu_render_frame(const nes_ppu_t *ppu, uint16_t *out_rgb565)
 }
 
 /*
- * Helper: blit a 256x240 RGB565 buffer onto bm's framebuffer (16bpp or 32bpp).
+ * Helper: upscale and center a 256x240 RGB565 buffer onto bm's framebuffer
+ * preserving the exact 256:240 (16:15) NES aspect ratio (nearest-neighbor).
  */
-static void blit_rgb565_to_fb(framebuffer_t *fb, int dst_x, int dst_y,
-                              const uint16_t *src, int w, int h)
+static void blit_scaled_to_fb(framebuffer_t *fb, const uint16_t *src,
+                              int src_w, int src_h)
 {
-    for (int y = 0; y < h; y++) {
-        int fy = dst_y + y;
-        if (fy < 0 || (uint32_t)fy >= fb->height) continue;
+    int dst_h = (int)fb->height;
+    int dst_w = (dst_h * src_w) / src_h;
+    if (dst_w > (int)fb->width) {
+        dst_w = (int)fb->width;
+        dst_h = (dst_w * src_h) / src_w;
+    }
+    if (dst_w <= 0 || dst_h <= 0) return;
 
+    int dst_x = ((int)fb->width - dst_w) / 2;
+    int dst_y = ((int)fb->height - dst_h) / 2;
+
+    static int x_map[2048];
+    int clamp_w = (dst_w > 2048) ? 2048 : dst_w;
+    for (int dx = 0; dx < clamp_w; dx++) {
+        x_map[dx] = (dx * src_w) / dst_w;
+    }
+
+    for (int dy = 0; dy < dst_h; dy++) {
+        int sy = (dy * src_h) / dst_h;
+        const uint16_t *srow = &src[sy * src_w];
+        int fy = dst_y + dy;
         if (fb->depth == 16) {
-            uint16_t *row = (uint16_t *)(fb->base + (uint32_t)fy * fb->pitch);
-            for (int x = 0; x < w; x++) {
-                int fx = dst_x + x;
-                if (fx >= 0 && (uint32_t)fx < fb->width) {
-                    row[fx] = src[y * w + x];
-                }
+            uint16_t *drow = (uint16_t *)(fb->base + (uint32_t)fy * fb->pitch) + dst_x;
+            for (int dx = 0; dx < clamp_w; dx++) {
+                drow[dx] = srow[x_map[dx]];
             }
         } else {
-            uint32_t *row = (uint32_t *)(fb->base + (uint32_t)fy * fb->pitch);
-            for (int x = 0; x < w; x++) {
-                int fx = dst_x + x;
-                if (fx >= 0 && (uint32_t)fx < fb->width) {
-                    row[fx] = rgb565_to_fb32(fb, src[y * w + x]);
-                }
+            uint32_t *drow = (uint32_t *)(fb->base + (uint32_t)fy * fb->pitch) + dst_x;
+            for (int dx = 0; dx < clamp_w; dx++) {
+                drow[dx] = rgb565_to_fb32(fb, srow[x_map[dx]]);
             }
         }
     }
-}
-
-/*
- * Helper: render all 512 original CHR-ROM tiles in a 32x16 grid (256x128 px)
- * onto the framebuffer for direct visual comparison/testing.
- * Top 8 rows (tiles 0..255) = Sprite Pattern Table (Mario palette).
- * Bottom 8 rows (tiles 256..511) = BG Pattern Table (Ground/Brick palette).
- */
-static void draw_chr_sheet(framebuffer_t *fb, int dst_x, int dst_y,
-                           const nes_ppu_t *ppu)
-{
-    static uint16_t sheet_buf[256 * 128];
-    for (int tid = 0; tid < 512; tid++) {
-        int gx = (tid & 31) * 8;
-        int gy = (tid >> 5) * 8;
-        const uint8_t *pal_idx = (tid < 256) ? ppu->pal_sp[0] : ppu->pal_bg[1];
-        uint16_t pal4[4];
-        for (int c = 0; c < 4; c++) {
-            uint8_t idx = (c == 0) ? 0x0F : pal_idx[c]; /* Black BG for sheet */
-            pal4[c] = nes_master_pal[idx & 0x3F];
-        }
-        nes_asm_draw_bg_tile_8x8(
-            &sheet_buf[gy * 256 + gx],
-            256 * sizeof(uint16_t),
-            nes_chr_tiles[tid],
-            pal4
-        );
-    }
-    blit_rgb565_to_fb(fb, dst_x, dst_y, sheet_buf, 256, 128);
 }
 
 /*
@@ -390,6 +373,44 @@ static int stage_spawn_y(const nes_level_t *lvl)
     return 192 << 8;
 }
 
+static void draw_title_screen(nes_ppu_t *ppu, uint32_t top_score)
+{
+    /* Draw classic SMB1 title banner box on nametable 0 (rows 5..10, cols 5..26) */
+    for (int ty = 5; ty <= 10; ty++) {
+        for (int tx = 5; tx <= 26; tx++) {
+            int is_border = (ty == 5 || ty == 10 || tx == 5 || tx == 26);
+            ppu->nametable[0][ty * NES_TILE_COLS + tx] = is_border ? 0x45 : 0x24;
+            int attr_idx = (ty >> 2) * 8 + (tx >> 2);
+            int shift = ((ty & 2) << 1) | (tx & 2);
+            uint8_t mask = (uint8_t)(0x03u << shift);
+            uint8_t pal = is_border ? 1u : 2u;
+            ppu->attr[0][attr_idx] = (uint8_t)((ppu->attr[0][attr_idx] & ~mask) | (pal << shift));
+        }
+    }
+    /* White text (palette 2) for menu lines */
+    for (int ty = 12; ty <= 19; ty++) {
+        for (int tx = 8; tx <= 23; tx++) {
+            int attr_idx = (ty >> 2) * 8 + (tx >> 2);
+            int shift = ((ty & 2) << 1) | (tx & 2);
+            uint8_t mask = (uint8_t)(0x03u << shift);
+            ppu->attr[0][attr_idx] = (uint8_t)((ppu->attr[0][attr_idx] & ~mask) | (2u << shift));
+        }
+    }
+    nt_puts(ppu, 0, 7, 6, "SUPER");
+    nt_puts(ppu, 0, 7, 8, "MARIO BROS");
+    nt_puts(ppu, 0, 8, 12, "1985 NINTENDO");
+    nt_puts(ppu, 0, 10, 14, "1 PLAYER GAME");
+    nt_puts(ppu, 0, 10, 16, "2 PLAYER GAME");
+
+    char buf[14] = "TOP- 000000";
+    uint32_t s = top_score;
+    for (int k = 10; k >= 5; k--) {
+        buf[k] = (char)('0' + (s % 10));
+        s /= 10;
+    }
+    nt_puts(ppu, 0, 10, 19, buf);
+}
+
 static nes_area_type_t load_stage(int stage_idx, nes_level_t *lvl, nes_ppu_t *ppu,
                                   nes_entity_mgr_t *ents, int *last_streamed_col,
                                   int *timer_sec)
@@ -434,8 +455,8 @@ void nes_ppu_demo(framebuffer_t *fb)
         ppu.attr[0][tx >> 2] = 0xAA; /* Palette 2 for top status bar */
     }
 
-    /* Clear bm console framebuffer to dark slate */
-    fb_fill_rect(fb, 0, 0, fb->width, fb->height, fb_color(fb, 20, 24, 34));
+    /* Clear bm console framebuffer to pure black for aspect-correct pillarboxing */
+    fb_fill_rect(fb, 0, 0, fb->width, fb->height, fb_color(fb, 0, 0, 0));
 
     /* Decode initial stage (World 1-1) */
     static nes_level_t lvl;
@@ -447,11 +468,6 @@ void nes_ppu_demo(framebuffer_t *fb)
                                            &last_streamed_col, &timer_sec);
     uint32_t music_step = 0, music_timer = 1;
 
-    /* Draw the 512-tile original CHR-ROM reference sheet once on the right */
-    if (fb->width >= 560) {
-        draw_chr_sheet(fb, 300, 40, &ppu);
-    }
-
     /* Mario state in 24.8 fixed point */
     int32_t pos_x = (48 << 8);
     int32_t vel_x = 0;
@@ -460,19 +476,19 @@ void nes_ppu_demo(framebuffer_t *fb)
     int facing_left = 0;
     uint32_t frame = 0;
     uint32_t score = 0;
+    uint32_t top_score = 0;
     uint32_t coins = 0;
     int lives = 3;
     int is_big = 0;
     int invuln = 0;
     int star_timer = 0;
+    int menu_sel = 0;
     int game_state = 0; /* 0 = TITLE, 1 = PLAYING, 2 = GAME_OVER */
     int max_scroll_x = (lvl.width_cols * 16) - NES_SCREEN_W;
     if (max_scroll_x < 0) max_scroll_x = 0;
     int cam_x = 0;
     hud_update(&ppu, score, coins, 1, 1, timer_sec, lives);
-    nt_puts(&ppu, 0, 7,  7, "SUPER MARIO BROS");
-    nt_puts(&ppu, 0, 9,  9, "1 PLAYER GAME");
-    nt_puts(&ppu, 0, 8, 11, "PRESS SPACE OR A");
+    draw_title_screen(&ppu, top_score);
 
     /* Serial remote input state (holds direction for a few frames per keypress) */
     int remote_dir = 0;
@@ -511,35 +527,53 @@ void nes_ppu_demo(framebuffer_t *fb)
         if (quit) break;
 
         if (game_state == 0) {
-            /* Title Screen: wait for Start/Space/Move to begin */
+            /* Title Screen: toggle 1P/2P with Down/S, start with Space/Enter/A/Start */
+            static uint32_t prev_btn = 0;
+            uint32_t edge = btn & ~prev_btn;
+            prev_btn = btn;
+            if ((edge & (HID_DOWN | HID_UP)) || enter_pipe) {
+                menu_sel ^= 1;
+            }
             if (any_action || next_stage) {
+                if (score > top_score) top_score = score;
                 game_state = 1;
+                nes_asm_clear_oam(ppu.oam, 64);
                 for (int c = 0; c < 18; c++) nes_level_stream_col(&lvl, &ppu, c);
             }
         } else if (game_state == 2) {
-            /* Game Over: wait for keypress to restart */
+            /* Game Over: wait for keypress to return to Title Screen */
             if (any_action) {
+                if (score > top_score) top_score = score;
                 lives = 3; score = 0; coins = 0; is_big = 0;
-                stage_idx = 0; game_state = 1;
+                stage_idx = 0; game_state = 0;
                 cur_atype = load_stage(stage_idx, &lvl, &ppu, &ents, &last_streamed_col, &timer_sec);
                 music_step = 0; music_timer = 1;
                 max_scroll_x = (lvl.width_cols * 16) - NES_SCREEN_W;
                 if (max_scroll_x < 0) max_scroll_x = 0;
                 pos_x = (48 << 8); vel_x = 0; cam_x = 0;
                 mario_y.pos_y = (192 << 8); mario_y.vel_y = 0;
+                draw_title_screen(&ppu, top_score);
             }
         }
 
         if (game_state != 1) {
             /* Render static Title/Game Over frame without advancing physics */
+            nes_asm_clear_oam(ppu.oam, 64);
             uint8_t my = (uint8_t)(mario_y.pos_y >> 8);
             uint8_t mx = (uint8_t)((pos_x >> 8) - cam_x);
             ppu.oam[0] = (nes_oam_entry_t){ .y = my,     .tile = 0x32, .attr = 0, .x = mx };
             ppu.oam[1] = (nes_oam_entry_t){ .y = my,     .tile = 0x33, .attr = 0, .x = mx + 8 };
             ppu.oam[2] = (nes_oam_entry_t){ .y = my + 8, .tile = 0x34, .attr = 0, .x = mx };
             ppu.oam[3] = (nes_oam_entry_t){ .y = my + 8, .tile = 0x35, .attr = 0, .x = mx + 8 };
+            if (game_state == 0) {
+                uint8_t cy = menu_sel ? 124 : 108;
+                ppu.oam[4] = (nes_oam_entry_t){ .y = cy,     .tile = 0x76, .attr = 1, .x = 60 };
+                ppu.oam[5] = (nes_oam_entry_t){ .y = cy,     .tile = 0x77, .attr = 1, .x = 68 };
+                ppu.oam[6] = (nes_oam_entry_t){ .y = cy + 8, .tile = 0x78, .attr = 1, .x = 60 };
+                ppu.oam[7] = (nes_oam_entry_t){ .y = cy + 8, .tile = 0x79, .attr = 1, .x = 68 };
+            }
             nes_ppu_render_frame(&ppu, nes_fb);
-            blit_rgb565_to_fb(fb, 16, 40, nes_fb, NES_SCREEN_W, NES_SCREEN_H);
+            blit_scaled_to_fb(fb, nes_fb, NES_SCREEN_W, NES_SCREEN_H);
             frame++;
             while ((timer_ticks() - t0) < 16667u) {}
             continue;
@@ -875,7 +909,7 @@ void nes_ppu_demo(framebuffer_t *fb)
         }
 
         nes_ppu_render_frame(&ppu, nes_fb);
-        blit_rgb565_to_fb(fb, 16, 40, nes_fb, NES_SCREEN_W, NES_SCREEN_H);
+        blit_scaled_to_fb(fb, nes_fb, NES_SCREEN_W, NES_SCREEN_H);
 
         frame++;
         /* Pace to ~60 Hz (16,667 microseconds per frame) */
