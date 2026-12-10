@@ -784,6 +784,7 @@ void nes_ppu_demo(framebuffer_t *fb)
     int invuln = 0;
     int star_timer = 0;
     int menu_sel = 0;
+    int paused = 0;
     /* 0 = TITLE, 1 = PLAYING, 2 = GAME_OVER, 3 = FLAGPOLE, 4 = DEATH, 5 = CASTLE_CLEAR, 6 = PRE_STAGE */
     int game_state = 0;
     int flag_fireworks = 0;
@@ -796,6 +797,7 @@ void nes_ppu_demo(framebuffer_t *fb)
 
     /* Drain any leftover keypress (e.g. Enter/A used to launch from Games menu) */
     while (input_remote_getc() >= 0) {}
+    while (hid_getc() >= 0) {}
     nes_audio_configure();
     int title_armed = 0;
     uint32_t prev_btn = 0;
@@ -809,33 +811,55 @@ void nes_ppu_demo(framebuffer_t *fb)
         watchdog_pet();
 
         int quit = 0;
-        uint32_t btn = input_buttons(&quit);
+        uint32_t pad_out[INPUT_PLAYERS];
+        int local_player = -1;
+        /* Poll USB/BT/net and read gamepad-only buttons (text=1 excludes bm's default
+         * keyboard action keys Space/Z/J/X/K/Enter/Tab). */
+        uint32_t btn = input_players(pad_out, 1, &quit, &local_player);
         if (quit) break;
+        while (hid_getc() >= 0) {}
+
+        /* Keyboard directions: arrows, WASD, keypad */
+        if (hid_usage_held(0x50) || hid_usage_held(0x04) || hid_usage_held(0x5C)) btn |= HID_LEFT;
+        if (hid_usage_held(0x4F) || hid_usage_held(0x07) || hid_usage_held(0x5E)) btn |= HID_RIGHT;
+        if (hid_usage_held(0x52) || hid_usage_held(0x1A) || hid_usage_held(0x60)) btn |= HID_UP;
+        if (hid_usage_held(0x51) || hid_usage_held(0x16) || hid_usage_held(0x5A)) btn |= HID_DOWN;
+
+        /* Keyboard action buttons — mapped EXCLUSIVELY to:
+         *   'o' (0x12) -> A, 'p' (0x13) -> B, ',' (0x36) -> SELECT, '.' (0x37) -> START */
+        if (hid_usage_held(0x12)) btn |= HID_A;
+        if (hid_usage_held(0x13)) btn |= HID_B;
+        if (hid_usage_held(0x36)) btn |= HID_SELECT;
+        if (hid_usage_held(0x37)) btn |= HID_START;
+
         uint32_t edge = btn & ~prev_btn;
         prev_btn = btn;
 
         int dir = 0;
-        int jump_held = (btn & HID_A) != 0;
-        int jump_edge = (edge & HID_A) != 0;
-        int up_held   = (btn & HID_UP) != 0;
-        int down_held = (btn & HID_DOWN) != 0;
-        int run_held  = (btn & HID_B) != 0;
-        int fire_edge = (edge & HID_B) != 0;
-        int start_pressed = (edge & HID_START) != 0;
+        int jump_held      = (btn & HID_A) != 0;
+        int jump_edge      = (edge & HID_A) != 0;
+        int up_held        = (btn & HID_UP) != 0;
+        int down_held      = (btn & HID_DOWN) != 0;
+        int run_held       = (btn & HID_B) != 0;
+        int fire_edge      = (edge & HID_B) != 0;
+        int select_pressed = (edge & HID_SELECT) != 0;
+        int start_pressed  = (edge & HID_START) != 0;
         if (btn & HID_LEFT)  dir -= 1;
         if (btn & HID_RIGHT) dir += 1;
 
-        /* Also accept UART / QEMU serial keys for headless/remote testing */
+        /* Also accept UART / QEMU serial keys using the same exclusive action map */
         int ch;
         int next_stage = 0;
         while ((ch = input_remote_getc()) >= 0) {
             if (ch == 'q' || ch == 'Q' || ch == 0x1B) { quit = 1; break; }
             if (ch == 'a' || ch == 'A') { remote_dir = -1; remote_hold = 12; }
             if (ch == 'd' || ch == 'D') { remote_dir =  1; remote_hold = 12; }
-            if (ch == 'w' || ch == 'W' || ch == ' ') { jump_held = 1; jump_edge = 1; up_held = 1; start_pressed = 1; }
+            if (ch == 'w' || ch == 'W') { up_held = 1; }
             if (ch == 's' || ch == 'S') { down_held = 1; }
-            if (ch == 'f' || ch == 'F') { run_held = 1; fire_edge = 1; }
-            if (ch == '\r' || ch == '\n') start_pressed = 1;
+            if (ch == 'o' || ch == 'O') { jump_held = 1; jump_edge = 1; }
+            if (ch == 'p' || ch == 'P') { run_held = 1; fire_edge = 1; }
+            if (ch == ',') { select_pressed = 1; }
+            if (ch == '.') { start_pressed = 1; }
             if (ch == 'n' || ch == 'N') next_stage = 1;
         }
         if (quit) break;
@@ -846,14 +870,15 @@ void nes_ppu_demo(framebuffer_t *fb)
         if (game_state == 0) {
             /* Title Screen: wait until launch button is released (title_armed) before accepting Start */
             if (!title_armed) {
-                if (frame >= 10 && (btn & (HID_A | HID_B | HID_START)) == 0 && !start_pressed) {
+                if (frame >= 10 && (btn & (HID_A | HID_B | HID_START | HID_SELECT)) == 0 && !start_pressed && !select_pressed) {
                     title_armed = 1;
                 }
             } else {
-                if ((edge & (HID_DOWN | HID_UP)) || down_held) {
+                if (select_pressed || (edge & (HID_DOWN | HID_UP))) {
                     menu_sel ^= 1;
                 }
-                if (jump_edge || start_pressed || next_stage) {
+                if (start_pressed || next_stage) {
+                    paused = 0;
                     if (score > top_score) top_score = score;
                     num_players = menu_sel + 1;
                     cur_player = 0;
@@ -886,7 +911,7 @@ void nes_ppu_demo(framebuffer_t *fb)
                     play_music_step(n, 0);
                 }
             }
-            if (pre_timer <= 0 || (pre_mode == 2 && (jump_edge || start_pressed))) {
+            if (pre_timer <= 0 || (pre_mode == 2 && start_pressed)) {
                 if (pre_mode == 1) {
                     /* TIME UP finished -> either GAME OVER or WORLD X-Y */
                     if (lives > 0) {
@@ -1249,6 +1274,7 @@ void nes_ppu_demo(framebuffer_t *fb)
         }
 
         if (next_stage) {
+            paused = 0;
             nes_audio_silence_bgm();
             stage_idx = (stage_idx + 1) % NES_NUM_STAGES;
             checkpoint_reached = 0;
@@ -1258,6 +1284,21 @@ void nes_ppu_demo(framebuffer_t *fb)
             hud_update(&ppu, score, coins, s_stages[stage_idx].world,
                        s_stages[stage_idx].stage, timer_sec, cur_player == 1, 1);
             game_state = 6;
+            nes_ppu_render_frame(&ppu, nes_fb);
+            blit_scaled_to_fb(fb, nes_fb, NES_SCREEN_W, NES_SCREEN_H);
+            frame++;
+            while ((timer_ticks() - t0) < 16667u) {}
+            continue;
+        }
+
+        if (start_pressed) {
+            paused ^= 1;
+            if (paused) {
+                nes_audio_silence_bgm();
+                sfx_trigger(sfx, SFX_COIN);
+            }
+        }
+        if (paused) {
             nes_ppu_render_frame(&ppu, nes_fb);
             blit_scaled_to_fb(fb, nes_fb, NES_SCREEN_W, NES_SCREEN_H);
             frame++;
@@ -1932,5 +1973,6 @@ void nes_ppu_demo(framebuffer_t *fb)
             /* busy wait on 1 MHz hardware timer */
         }
     }
+    while (hid_getc() >= 0) {}
     audio_reset();
 }
