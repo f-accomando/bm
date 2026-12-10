@@ -1,5 +1,5 @@
 /*
- * sotn_game.h - Forest Entry Cutscene & Castle Entrance (NO3) Playable Engine
+ * sotn_game.h - Real Deconstructed NO3 Forest Cutscene & Castle Entrance Engine
  */
 #ifndef SOTN_GAME_H
 #define SOTN_GAME_H
@@ -34,7 +34,7 @@ typedef enum {
 } sotn_phase_t;
 
 #define SOTN_MAX_AFTERIMG 6
-#define SOTN_MAX_CANDLES  5
+#define SOTN_MAX_CANDLES  7
 #define SOTN_MAX_SPARKS   8
 
 typedef struct {
@@ -46,6 +46,7 @@ typedef struct {
 } sotn_afterimg_t;
 
 typedef struct {
+    int     room_id;
     int     x, y;
     int     alive;
     int     heart_active;
@@ -58,10 +59,11 @@ typedef struct {
 } sotn_spark_t;
 
 typedef struct {
-    const sotn_vdp_t *vdp;
-    sotn_room_t      *room;
+    const sotn_vdp_t   *vdp;
+    const sotn_world_t *world;
 
     sotn_phase_t phase;
+    int          cur_room; /* 18 = Forest, 0 = Gatehouse, 2 = Entrance Hall */
     uint32_t     tick;
     uint32_t     phase_tick;
     uint32_t     prev_btn;
@@ -78,7 +80,7 @@ typedef struct {
     int          cam_x;
     int          cam_y;
     int          shake_y;
-    int          gate_y; /* 0 = open high, 144 = slammed shut */
+    int          gate_drop; /* 0..96 px portcullis drop */
     int          lightning_flash;
 
     int          hp;
@@ -94,7 +96,7 @@ typedef struct {
     sotn_spark_t    sparks[SOTN_MAX_SPARKS];
 } sotn_game_t;
 
-void sotn_game_init(sotn_game_t *g, const sotn_vdp_t *vdp, sotn_room_t *room);
+void sotn_game_init(sotn_game_t *g, const sotn_vdp_t *vdp, const sotn_world_t *world);
 void sotn_game_step(sotn_game_t *g, uint32_t buttons);
 void sotn_game_render(const sotn_game_t *g, uint16_t *fb_rgb565);
 

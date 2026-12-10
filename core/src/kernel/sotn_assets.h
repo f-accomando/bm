@@ -1,5 +1,5 @@
 /*
- * sotn_assets.h - SOTN NO3/Alucard asset definitions, pak loader, and fallback art
+ * sotn_assets.h - SOTN v2 PS1 asset pack loader (SLES-00524 / SLUS-00067) & fallback
  */
 #ifndef SOTN_ASSETS_H
 #define SOTN_ASSETS_H
@@ -7,100 +7,89 @@
 #include "sotn_vdp.h"
 #include <stddef.h>
 
-#define SOTN_COLL_EMPTY   0u
-#define SOTN_COLL_SOLID   1u
-#define SOTN_COLL_ONEWAY  2u
+#define SOTN_CLUT_ALUCARD    240u
+#define SOTN_CLUT_AFTERIMG   241u
+#define SOTN_CLUT_SLASH      242u
+#define SOTN_CLUT_FIRE       243u
+#define SOTN_CLUT_HUD        244u
+#define SOTN_CLUT_HEART      245u
+#define SOTN_CLUT_UIFRAME    246u
 
-/* CLUT slots */
-#define SOTN_CLUT_STONE     0u
-#define SOTN_CLUT_MOON      1u
-#define SOTN_CLUT_FOREST    2u
-#define SOTN_CLUT_IRON      3u
-#define SOTN_CLUT_ALUCARD   4u
-#define SOTN_CLUT_AFTERIMG  5u
-#define SOTN_CLUT_FIRE      6u
-#define SOTN_CLUT_SLASH     7u
-
-/* Tile IDs (16x16 4bpp) */
+/* Canonical 32 Alucard slots packed in SOTN v2 (from BIN/ARC_F.BIN) */
 enum {
-    SOTN_T_EMPTY = 0,
-    SOTN_T_STONE_WALL,
-    SOTN_T_BG_BRICK,
-    SOTN_T_FLOOR_TOP,
-    SOTN_T_FLOOR_SUB,
-    SOTN_T_CEIL_VAULT,
-    SOTN_T_PILLAR_MID,
-    SOTN_T_PILLAR_TOP,
-    SOTN_T_PILLAR_BOT,
-    SOTN_T_ARCH_L,
-    SOTN_T_ARCH_TOP,
-    SOTN_T_WINDOW_GRILLE,
-    SOTN_T_GATE_BARS,
-    SOTN_T_GATE_SPIKE,
-    SOTN_T_DAIS_STEP,
-    SOTN_T_INNER_DOOR,
-    SOTN_T_FOREST_CANOPY,
-    SOTN_T_TREE_TRUNK,
-    SOTN_T_TREE_BRANCH,
-    SOTN_T_FOREST_FLOOR,
-    SOTN_T_CASTLE_SPIRE,
-    SOTN_T_CASTLE_WALL,
-    SOTN_T_DRAWBRIDGE,
-    SOTN_T_COUNT
+    ALU_SLOT_IDLE_0 = 0,
+    ALU_SLOT_IDLE_1 = 1,
+    ALU_SLOT_RUN_0  = 2,  /* 2..11: 10-frame sprint cycle */
+    ALU_SLOT_JUMP_0 = 12, /* 12..15 */
+    ALU_SLOT_FALL_0 = 16, /* 16..19 */
+    ALU_SLOT_LAND_0 = 20, /* 20..21 */
+    ALU_SLOT_CROUCH_0 = 22,
+    ALU_SLOT_CROUCH_1 = 23,
+    ALU_SLOT_SLASH_0  = 24, /* 24..26 */
+    ALU_SLOT_CSLASH_0 = 27, /* 27..28 */
+    ALU_SLOT_BACKDASH_0 = 29 /* 29..31 */
 };
 
-/* Alucard 32x48 sprite frame slots */
-enum {
-    ALU_IDLE_0 = 0,
-    ALU_IDLE_1,
-    ALU_RUN_0,
-    ALU_RUN_1,
-    ALU_RUN_2,
-    ALU_RUN_3,
-    ALU_JUMP,
-    ALU_FALL,
-    ALU_CROUCH,
-    ALU_SLASH_0,
-    ALU_SLASH_1,
-    ALU_CROUCH_SLASH,
-    ALU_BACKDASH,
-    ALU_LAND
-};
+/* Room dimensions matching SLES-00524 NO3.BIN */
+#define SOTN_R18_W  288
+#define SOTN_R18_H  16
+#define SOTN_R20_W  16
+#define SOTN_R20_H  16
+#define SOTN_R0_W   32
+#define SOTN_R0_H   48
+#define SOTN_R2_W   112
+#define SOTN_R2_H   16
+#define SOTN_BG_W   16
+#define SOTN_BG_H   16
 
 typedef struct {
-    sotn_layer_t bg_layer;
-    sotn_layer_t fg_layer;
-    uint8_t      coll[SOTN_MAP_MAX_W * SOTN_MAP_MAX_H];
-    int          w_tiles;
-    int          h_tiles;
-} sotn_room_t;
+    uint16_t room18_fg[SOTN_R18_W * SOTN_R18_H];
+    uint16_t room18_bg[SOTN_BG_W * SOTN_BG_H];
+    uint16_t room20_fg[SOTN_R20_W * SOTN_R20_H];
+    uint16_t room0_fg[SOTN_R0_W * SOTN_R0_H];
+    uint16_t room0_bg[SOTN_BG_W * SOTN_BG_H];
+    uint16_t room2_fg[SOTN_R2_W * SOTN_R2_H];
+    uint16_t room2_bg[SOTN_BG_W * SOTN_BG_H];
+} sotn_world_t;
 
-/* Pak binary format (little-endian): /sotn/no3_slice.pak */
-#define SOTN_PAK_MAGIC0 'S'
-#define SOTN_PAK_MAGIC1 'O'
-#define SOTN_PAK_MAGIC2 'T'
-#define SOTN_PAK_MAGIC3 'N'
-#define SOTN_PAK_VERSION 1u
+#define SOTN_PAK_MAGIC0   'S'
+#define SOTN_PAK_MAGIC1   'O'
+#define SOTN_PAK_MAGIC2   'T'
+#define SOTN_PAK_MAGIC3   'N'
+#define SOTN_PAK_VER_V2   2u
 
-#define SOTN_PAK_HAS_CLUTS (1u << 0)
-#define SOTN_PAK_HAS_TILES (1u << 1)
-#define SOTN_PAK_HAS_SPR   (1u << 2)
-#define SOTN_PAK_HAS_ROOM  (1u << 3)
+#define SOTN_PAK2_FNO3    (1u << 0)
+#define SOTN_PAK2_CLUTS   (1u << 1)
+#define SOTN_PAK2_TILEDEF (1u << 2)
+#define SOTN_PAK2_ROOMS   (1u << 3)
+#define SOTN_PAK2_ARCF    (1u << 4)
+#define SOTN_PAK2_HUD     (1u << 5)
 
 typedef struct __attribute__((packed)) {
-    uint8_t  magic[4];   /* "SOTN" */
-    uint16_t version;    /* 1 */
-    uint16_t flags;      /* SOTN_PAK_HAS_* */
-    uint16_t num_cluts;  /* 0..32 (16 uint16 BGR555 entries each) */
-    uint16_t num_tiles;  /* 0..512 (128 bytes each) */
-    uint32_t spr_bytes;  /* 0..32768 (raw 4bpp sprite VRAM bytes) */
-    uint16_t room_w;     /* room width in tiles (<= 64) */
-    uint16_t room_h;     /* room height in tiles (<= 16) */
-    uint32_t crc32;      /* IEEE 802.3 CRC32 over payload bytes after header */
-} sotn_pak_hdr_t;
+    uint8_t  magic[4];
+    uint16_t version;        /* 2 */
+    uint16_t flags;          /* SOTN_PAK2_* */
+    uint32_t fno3_bytes;     /* 262144 */
+    uint16_t num_cluts;      /* 256 */
+    uint16_t num_tiledefs;   /* 2048 */
+    uint16_t num_rooms;      /* 4 */
+    uint16_t num_arc_frames; /* <= 64 */
+    uint32_t arc_pix_bytes;  /* <= 65536 */
+    uint32_t hud_bytes;      /* <= 32768 */
+    uint32_t crc32;
+} sotn_pak2_hdr_t;
 
-void sotn_assets_init_fallback(sotn_vdp_t *vdp, sotn_room_t *room);
-int  sotn_assets_load_pak_mem(sotn_vdp_t *vdp, sotn_room_t *room, const uint8_t *buf, size_t len);
+typedef struct __attribute__((packed)) {
+    uint16_t room_id;
+    uint16_t fg_w;
+    uint16_t fg_h;
+    uint16_t bg_w;
+    uint16_t bg_h;
+    uint16_t reserved;
+} sotn_pak2_room_hdr_t;
+
+void sotn_assets_init_fallback(sotn_vdp_t *vdp, sotn_world_t *world);
+int  sotn_assets_load_pak2_mem(sotn_vdp_t *vdp, sotn_world_t *world, const uint8_t *buf, size_t len);
 uint32_t sotn_crc32(const uint8_t *data, size_t len);
 
 #endif

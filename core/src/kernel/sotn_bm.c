@@ -18,10 +18,10 @@
 #include <string.h>
 
 /* Large state lives in BSS (never on kernel stack) */
-static sotn_vdp_t  s_vdp;
-static sotn_room_t s_room;
-static sotn_game_t s_game;
-static uint16_t    s_fb[SOTN_SCREEN_W * SOTN_SCREEN_H];
+static sotn_vdp_t   s_vdp;
+static sotn_world_t s_world;
+static sotn_game_t  s_game;
+static uint16_t     s_fb[SOTN_SCREEN_W * SOTN_SCREEN_H];
 
 static inline uint32_t rgb565_to_fb32(const framebuffer_t *fb, uint16_t c565)
 {
@@ -174,18 +174,22 @@ void sotn_demo(framebuffer_t *fb)
 
     fb_fill_rect(fb, 0, 0, fb->width, fb->height, fb_color(fb, 0, 0, 0));
 
-    sotn_assets_init_fallback(&s_vdp, &s_room);
-    fat_entry_t pak_entry;
-    if (fat_find("/sotn/no3_slice.pak", &pak_entry) == 0 && pak_entry.size > 0 && pak_entry.size <= (256u * 1024u)) {
-        uint8_t *pak_buf = NULL;
-        size_t pak_len = 0;
-        if (fat_load(&pak_entry, &pak_buf, &pak_len) == 0 && pak_buf) {
-            (void)sotn_assets_load_pak_mem(&s_vdp, &s_room, pak_buf, pak_len);
-            free(pak_buf);
+    sotn_assets_init_fallback(&s_vdp, &s_world);
+    static const char *const pak_paths[2] = { "/bmz/sotn_sles.bmz", "/sotn/no3_slice.pak" };
+    for (int p = 0; p < 2; p++) {
+        fat_entry_t pak_entry;
+        if (fat_find(pak_paths[p], &pak_entry) == 0 && pak_entry.size > 0 && pak_entry.size <= (1024u * 1024u)) {
+            uint8_t *pak_buf = NULL;
+            size_t pak_len = 0;
+            if (fat_load(&pak_entry, &pak_buf, &pak_len) == 0 && pak_buf) {
+                int rc = sotn_assets_load_pak2_mem(&s_vdp, &s_world, pak_buf, pak_len);
+                free(pak_buf);
+                if (rc == 0) break;
+            }
         }
     }
 
-    sotn_game_init(&s_game, &s_vdp, &s_room);
+    sotn_game_init(&s_game, &s_vdp, &s_world);
 
     while (input_remote_getc() >= 0) {}
     while (hid_getc() >= 0) {}

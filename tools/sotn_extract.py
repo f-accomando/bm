@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
-tools/sotn_extract.py - Clean-room SLUS-00067 ISO9660 asset extractor for bm SOTN port.
+tools/sotn_extract.py - Clean-room SLES-00524 / SLUS-00067 ISO9660 asset extractor for bm SOTN port.
 
 Reads a user's PlayStation 1 Castlevania: Symphony of the Night disc image
-(.bin/.cue or .iso, Python 3 stdlib only), inspects its ISO9660 filesystem, and
-packs extracted NO3 tiles/CLUTs into /sotn/no3_slice.pak for the Pi Zero W kernel.
+(.bin/.cue or .iso, Python 3 stdlib only), parses NO3.BIN overlay tables dynamically,
+and packs real NO3 rooms, F_NO3.BIN 4bpp sub-pages, CLUTs, TileDefs, ARC_F.BIN
+Alucard sprites, and F_GAME.BIN HUD/FX into a SOTN v2 .bmz/.pak file.
 """
 
 import argparse
@@ -17,15 +18,45 @@ import tempfile
 import zlib
 
 PAK_MAGIC = b"SOTN"
-PAK_VERSION = 1
-PAK_HAS_CLUTS = 1 << 0
-PAK_HAS_TILES = 1 << 1
-PAK_HAS_SPR = 1 << 2
-PAK_HAS_ROOM = 1 << 3
+PAK_VERSION_V1 = 1
+PAK_VERSION_V2 = 2
 
-MAX_CLUTS = 32
-MAX_TILES = 512
-TILE_BYTES = 128
+PAK2_HAS_FNO3    = 1 << 0
+PAK2_HAS_CLUTS   = 1 << 1
+PAK2_HAS_TILEDEF = 1 << 2
+PAK2_HAS_ROOMS   = 1 << 3
+PAK2_HAS_ARCF    = 1 << 4
+PAK2_HAS_HUD     = 1 << 5
+
+NO3_BASE = 0x80180000
+ARCF_BASE = 0x8013C000
+
+FNO3_MAX_BYTES = 262144
+NUM_CLUTS_V2 = 256
+NUM_TILEDEFS_V2 = 2048
+
+# Canonical engine slot -> ARC_F.BIN bank-0 frame index (verified on SLES-00524)
+# Order (32 frames):
+#   0..1:   IDLE (0, 18)
+#   2..11:  RUN cycle (38, 40, 42, 44, 46, 48, 50, 52, 54, 55)
+#   12..15: JUMP (100, 102, 105, 106)
+#   16..19: FALL (110, 112, 115, 117)
+#   20..21: LAND (67, 70)
+#   22..23: CROUCH (4, 128)
+#   24..26: SLASH (123, 125, 126)
+#   27..28: CROUCH_SLASH (129, 131)
+#   29..31: BACKDASH (180, 181, 183)
+CANONICAL_ARC_INDICES = [
+    0, 18,
+    38, 40, 42, 44, 46, 48, 50, 52, 54, 55,
+    100, 102, 105, 106,
+    110, 112, 115, 117,
+    67, 70,
+    4, 128,
+    123, 125, 126,
+    129, 131,
+    180, 181, 183,
+]
 
 
 def resolve_disc_binary(path):
@@ -42,7 +73,9 @@ def resolve_disc_binary(path):
             raise ValueError(f"No FILE ... BINARY entry found in {path}")
         bin_path = os.path.join(base_dir, m.group(1))
         mode2 = bool(re.search(r"MODE2/2352", text, re.IGNORECASE))
-        return bin_path, 2352 if (mode2 or os.path.getsize(bin_path) % 2352 == 0) else 2048, 24 if (mode2 or os.path.getsize(bin_path) % 2352 == 0) else 0
+        raw_sz = os.path.getsize(bin_path)
+        is_2352 = mode2 or (raw_sz % 2352 == 0 and raw_sz % 2048 != 0)
+        return bin_path, (2352 if is_2352 else 2048), (24 if is_2352 else 0)
 
     size = os.path.getsize(path)
     if ext == ".iso" or (size % 2048 == 0 and size % 2352 != 0):
@@ -132,96 +165,179 @@ def parse_iso9660_tree(disc):
     return files
 
 
-def bgr555_to_rgb888(bgr):
-    r = (bgr & 0x1F) << 3
-    g = ((bgr >> 5) & 0x1F) << 3
-    b = ((bgr >> 10) & 0x1F) << 3
-    return r, g, b
+def _u32(buf, off):
+    return struct.unpack_from("<I", buf, off)[0]
 
 
-def extract_cluts_from_no3(no3_bytes, max_cluts=MAX_CLUTS):
-    """
-    Scan NO3.BIN for valid 16-entry BGR555 CLUT tables (using 0x80180000 overlay
-    table hints when present, with safe validation fallback).
-    """
-    cluts = []
-    # Heuristic 1: look for aligned 32-byte blocks where index 0 is 0x0000 and
-    # colors have plausible variance without invalid patterns.
-    seen = set()
-    for off in range(0, max(0, len(no3_bytes) - 32), 32):
-        entries = struct.unpack_from("<16H", no3_bytes, off)
-        if entries[0] != 0:
-            continue
-        nonzero = sum(1 for c in entries[1:] if c != 0)
-        distinct = len(set(entries))
-        if nonzero >= 6 and distinct >= 6:
-            key = entries
-            if key not in seen:
-                seen.add(key)
-                cluts.append(entries)
-                if len(cluts) >= max_cluts:
-                    break
+def parse_no3_overlay(no3_bytes):
+    """Parse NO3.BIN overlay header dynamically (works for SLES-00524 and SLUS-00067)."""
+    rooms_ptr = _u32(no3_bytes, 0x10)
+    cluts_ptr = _u32(no3_bytes, 0x18)
+    tl_ptr    = _u32(no3_bytes, 0x20)
 
-    while len(cluts) < 8:
-        # Pad remaining CLUT slots with clean grayscale ramp
-        ramp = tuple(0 if i == 0 else ((i * 2) | ((i * 2) << 5) | ((i * 2) << 10)) for i in range(16))
-        cluts.append(ramp)
-    return cluts[:max_cluts]
+    rooms_off = rooms_ptr - NO3_BASE
+    rooms = []
+    idx = 0
+    while rooms_off + idx * 8 + 8 <= len(no3_bytes) and idx < 64:
+        b = no3_bytes[rooms_off + idx * 8 : rooms_off + idx * 8 + 8]
+        if b[0] == 0x40 or b[0] == 0xFF:
+            break
+        rooms.append({
+            "id": idx,
+            "w_screens": b[2] - b[0] + 1,
+            "h_screens": b[3] - b[1] + 1,
+            "tile_layer": b[4],
+        })
+        idx += 1
+
+    tl_off = tl_ptr - NO3_BASE
+    room_layers = {}
+    tdef_ptr = None
+    for rm in rooms:
+        tl = rm["tile_layer"]
+        fg_p = _u32(no3_bytes, tl_off + tl * 8)
+        bg_p = _u32(no3_bytes, tl_off + tl * 8 + 4)
+
+        def read_layer_cells(lp, default_w, default_h):
+            if lp < NO3_BASE or lp - NO3_BASE + 16 > len(no3_bytes):
+                return default_w, default_h, b""
+            lo = lp - NO3_BASE
+            dp = _u32(no3_bytes, lo)
+            df = _u32(no3_bytes, lo + 4)
+            if dp < NO3_BASE or df < NO3_BASE:
+                return default_w, default_h, b""
+            doff = dp - NO3_BASE
+            cnt = default_w * default_h
+            if doff + cnt * 2 > len(no3_bytes):
+                return default_w, default_h, b""
+            return default_w, default_h, (df, no3_bytes[doff : doff + cnt * 2])
+
+        fw = rm["w_screens"] * 16
+        fh = rm["h_screens"] * 16
+        fg_info = read_layer_cells(fg_p, fw, fh)
+        bg_info = read_layer_cells(bg_p, 16, 16)
+        fg_cells = fg_info[2][1] if isinstance(fg_info[2], tuple) else b""
+        bg_cells = bg_info[2][1] if isinstance(bg_info[2], tuple) else b""
+        if isinstance(fg_info[2], tuple) and tdef_ptr is None:
+            tdef_ptr = fg_info[2][0]
+        room_layers[rm["id"]] = (fw, fh, fg_cells, 16, 16, bg_cells)
+
+    if tdef_ptr is None:
+        raise ValueError("Could not locate TileDef in NO3.BIN")
+    tdoff = tdef_ptr - NO3_BASE
+    gp_off = _u32(no3_bytes, tdoff + 0) - NO3_BASE
+    gi_off = _u32(no3_bytes, tdoff + 4) - NO3_BASE
+    cl_off = _u32(no3_bytes, tdoff + 8) - NO3_BASE
+    co_off = _u32(no3_bytes, tdoff + 12) - NO3_BASE
+
+    tiledef = (
+        no3_bytes[gp_off : gp_off + NUM_TILEDEFS_V2].ljust(NUM_TILEDEFS_V2, b"\x00"),
+        no3_bytes[gi_off : gi_off + NUM_TILEDEFS_V2].ljust(NUM_TILEDEFS_V2, b"\x00"),
+        no3_bytes[cl_off : cl_off + NUM_TILEDEFS_V2].ljust(NUM_TILEDEFS_V2, b"\x00"),
+        no3_bytes[co_off : co_off + NUM_TILEDEFS_V2].ljust(NUM_TILEDEFS_V2, b"\x00"),
+    )
+
+    # Parse cluts[0] ClutLayout -> populate slots 0..239 (mapped from PS1 clutIdx 512..751)
+    clut_table = [list([0] * 16) for _ in range(NUM_CLUTS_V2)]
+    c0_ptr = _u32(no3_bytes, cluts_ptr - NO3_BASE)
+    co = c0_ptr - NO3_BASE
+    k = 0
+    while co + 4 + k * 12 + 12 <= len(no3_bytes) and k < 64:
+        off, cnt, ptr = struct.unpack_from("<III", no3_bytes, co + 4 + k * 12)
+        if off == 0xFFFFFFFF:
+            break
+        poff = ptr - NO3_BASE
+        if 0 <= poff and poff + cnt * 2 <= len(no3_bytes):
+            base_cid = off // 16
+            for ci in range(cnt // 16):
+                slot = base_cid + ci - 0x200
+                if 0 <= slot < 240:
+                    vals = list(struct.unpack_from("<16H", no3_bytes, poff + (ci * 16) * 2))
+                    if slot == 0x5C:
+                        vals = [0 if (v & 0x7FFF) == 0x03E0 else v for v in vals]
+                    clut_table[slot] = vals
+        k += 1
+
+    return rooms, room_layers, tiledef, clut_table
 
 
-def extract_tiles_from_fno3(fno3_bytes, max_tiles=MAX_TILES):
-    """Extract up to max_tiles 16x16 4bpp tiles (128 bytes each) from F_NO3.BIN."""
-    # F_NO3.BIN is raw PS1 VRAM page data arranged as 256-byte-wide (512px 4bpp) or
-    # sequential 128-byte tile chunks depending on stage page; slice sequential 128B blocks.
-    count = min(max_tiles, len(fno3_bytes) // TILE_BYTES)
-    tiles = bytearray()
-    for i in range(count):
-        tiles.extend(fno3_bytes[i * TILE_BYTES : (i + 1) * TILE_BYTES])
-    return count, bytes(tiles)
+def extract_fgame_cluts_and_hud(fgame_bytes, clut_table):
+    """Populate slots 240..255 from F_GAME.BIN page 32 (0x40000..0x42000) and pack HUD/FX pages."""
+    if len(fgame_bytes) >= 0x42000:
+        clut_table[240] = list(struct.unpack_from("<16H", fgame_bytes, 0x41000)) # Alucard default
+        clut_table[241] = list(struct.unpack_from("<16H", fgame_bytes, 0x40FC0)) # Alucard blue afterimage
+        clut_table[242] = list(struct.unpack_from("<16H", fgame_bytes, 0x41240)) # Slash cyan/white
+        clut_table[243] = list(struct.unpack_from("<16H", fgame_bytes, 0x41280)) # Fire / Torch
+        clut_table[244] = list(struct.unpack_from("<16H", fgame_bytes, 0x41200)) # HUD gold/silver
+        clut_table[245] = list(struct.unpack_from("<16H", fgame_bytes, 0x41340)) # Crimson heart
+        clut_table[246] = list(struct.unpack_from("<16H", fgame_bytes, 0x40000)) # UI frame
+
+    hud_pages = []
+    for pg in (27, 26, 29, 18):
+        off = pg * 0x2000
+        if off + 0x2000 <= len(fgame_bytes):
+            hud_pages.append(fgame_bytes[off : off + 0x2000])
+        else:
+            hud_pages.append(b"\x00" * 0x2000)
+    return b"".join(hud_pages)
 
 
-def write_tiles_ppm(path, tiles_bytes, num_tiles, clut):
-    cols = 16
-    rows = max(1, (num_tiles + cols - 1) // cols)
-    w = cols * 16
-    h = rows * 16
-    rgb = bytearray(w * h * 3)
-    for tid in range(num_tiles):
-        tx = (tid % cols) * 16
-        ty = (tid // cols) * 16
-        t = tiles_bytes[tid * TILE_BYTES : (tid + 1) * TILE_BYTES]
-        for y in range(16):
-            for x in range(16):
-                b = t[y * 8 + (x >> 1)]
-                idx = (b >> 4) if (x & 1) else (b & 0x0F)
-                r, g, bl = bgr555_to_rgb888(clut[idx])
-                p = ((ty + y) * w + (tx + x)) * 3
-                rgb[p] = r
-                rgb[p + 1] = g
-                rgb[p + 2] = bl
-    with open(path, "wb") as f:
-        f.write(f"P6\n{w} {h}\n255\n".encode("ascii"))
-        f.write(rgb)
+def extract_arcf_frames(arc_bytes, indices=CANONICAL_ARC_INDICES):
+    """Extract canonical Alucard frames from BIN/ARC_F.BIN."""
+    frames_meta = []
+    pix_blob = bytearray()
+    for fi in indices:
+        ptr = _u32(arc_bytes, 0x20 + fi * 4)
+        poff = ptr - ARCF_BASE
+        w = arc_bytes[poff]
+        h = arc_bytes[poff + 1]
+        ox = struct.unpack_from("<b", arc_bytes, poff + 2)[0]
+        oy = struct.unpack_from("<b", arc_bytes, poff + 3)[0]
+        nbytes = (w * h) // 2
+        frames_meta.append((len(pix_blob), w, h, ox, oy))
+        pix_blob.extend(arc_bytes[poff + 4 : poff + 4 + nbytes])
+    return frames_meta, bytes(pix_blob)
 
 
-def build_pak(cluts, tiles_bytes, num_tiles):
-    flags = PAK_HAS_CLUTS | PAK_HAS_TILES
+def build_pak2(fno3_bytes, clut_table, tiledef, selected_rooms, arc_frames, arc_pix, hud_bytes):
+    """Pack SOTN v2 binary container with IEEE CRC32."""
+    flags = PAK2_HAS_FNO3 | PAK2_HAS_CLUTS | PAK2_HAS_TILEDEF | PAK2_HAS_ROOMS | PAK2_HAS_ARCF
+    if hud_bytes:
+        flags |= PAK2_HAS_HUD
+
     payload = bytearray()
-    for c in cluts:
-        payload.extend(struct.pack("<16H", *c))
-    payload.extend(tiles_bytes)
+    fno3_padded = fno3_bytes[:FNO3_MAX_BYTES].ljust(FNO3_MAX_BYTES, b"\x00")
+    payload.extend(fno3_padded)
+
+    for c in clut_table[:NUM_CLUTS_V2]:
+        payload.extend(struct.pack("<16H", *[x & 0xFFFF for x in c]))
+
+    for arr in tiledef:
+        payload.extend(arr[:NUM_TILEDEFS_V2].ljust(NUM_TILEDEFS_V2, b"\x00"))
+
+    for rid, fw, fh, fg_cells, bw, bh, bg_cells in selected_rooms:
+        payload.extend(struct.pack("<HHHHHH", rid, fw, fh, bw, bh, 0))
+        payload.extend(fg_cells[: fw * fh * 2].ljust(fw * fh * 2, b"\x00"))
+        payload.extend(bg_cells[: bw * bh * 2].ljust(bw * bh * 2, b"\x00"))
+
+    for data_off, w, h, ox, oy in arc_frames:
+        payload.extend(struct.pack("<IBBbb", data_off, w, h, ox, oy))
+    payload.extend(arc_pix)
+    payload.extend(hud_bytes)
 
     crc = zlib.crc32(payload) & 0xFFFFFFFF
     hdr = struct.pack(
-        "<4sHHHHIHHI",
+        "<4sHHIHHHHIII",
         PAK_MAGIC,
-        PAK_VERSION,
+        PAK_VERSION_V2,
         flags,
-        len(cluts),
-        num_tiles,
-        0,
-        0,
-        0,
+        len(fno3_padded),
+        NUM_CLUTS_V2,
+        NUM_TILEDEFS_V2,
+        len(selected_rooms),
+        len(arc_frames),
+        len(arc_pix),
+        len(hud_bytes),
         crc,
     )
     return hdr + bytes(payload)
@@ -230,9 +346,9 @@ def build_pak(cluts, tiles_bytes, num_tiles):
 def inspect_disc(disc_path):
     with DiscReader(disc_path) as disc:
         files = parse_iso9660_tree(disc)
-        has_slus = "SLUS_000.67" in files
+        serial = "SLES-00524" if "SLES_005.24" in files else ("SLUS-00067" if "SLUS_000.67" in files else "UNKNOWN")
         print(f"Disc: {disc_path} (sector={disc.sec_size}, offset={disc.data_off})")
-        print(f"SLUS-00067 detected: {'YES' if has_slus else 'NO'} | total files: {len(files)}")
+        print(f"Detected SOTN release: {serial} | total files: {len(files)}")
         for name in sorted(files):
             lba, size = files[name]
             head = disc.read_range(lba, min(size, 4096))
@@ -240,35 +356,37 @@ def inspect_disc(disc_path):
             print(f"  {name:24s} LBA={lba:6d} size={size:8d} sha256_head={sha}")
 
 
-def extract_disc(disc_path, out_pak, dump_ppm=None):
+def extract_disc(disc_path, out_pak):
     with DiscReader(disc_path) as disc:
         files = parse_iso9660_tree(disc)
-        fno3_key = "ST/NO3/F_NO3.BIN"
-        no3_key = "ST/NO3/NO3.BIN"
-        if fno3_key not in files or no3_key not in files:
-            raise KeyError(f"Missing {fno3_key} or {no3_key} in disc ISO9660 tree")
+        req = ("ST/NO3/NO3.BIN", "ST/NO3/F_NO3.BIN", "BIN/ARC_F.BIN", "BIN/F_GAME.BIN")
+        for k in req:
+            if k not in files:
+                raise KeyError(f"Missing {k} in disc ISO9660 tree")
+        no3_bytes = disc.read_range(*files["ST/NO3/NO3.BIN"])
+        fno3_bytes = disc.read_range(*files["ST/NO3/F_NO3.BIN"])
+        arc_bytes = disc.read_range(*files["BIN/ARC_F.BIN"])
+        fgame_bytes = disc.read_range(*files["BIN/F_GAME.BIN"])
 
-        flba, fsize = files[fno3_key]
-        nlba, nsize = files[no3_key]
-        fno3_bytes = disc.read_range(flba, fsize)
-        no3_bytes = disc.read_range(nlba, nsize)
+    rooms, room_layers, tiledef, clut_table = parse_no3_overlay(no3_bytes)
+    hud_bytes = extract_fgame_cluts_and_hud(fgame_bytes, clut_table)
+    arc_frames, arc_pix = extract_arcf_frames(arc_bytes)
 
-    cluts = extract_cluts_from_no3(no3_bytes)
-    num_tiles, tiles_bytes = extract_tiles_from_fno3(fno3_bytes)
-    pak = build_pak(cluts, tiles_bytes, num_tiles)
+    selected_rooms = []
+    for rid in (18, 20, 0, 2):
+        if rid not in room_layers:
+            raise KeyError(f"Missing Room {rid} in NO3.BIN")
+        fw, fh, fg_cells, bw, bh, bg_cells = room_layers[rid]
+        selected_rooms.append((rid, fw, fh, fg_cells, bw, bh, bg_cells))
 
+    pak = build_pak2(fno3_bytes, clut_table, tiledef, selected_rooms, arc_frames, arc_pix, hud_bytes)
     out_dir = os.path.dirname(os.path.abspath(out_pak))
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
     with open(out_pak, "wb") as f:
         f.write(pak)
-    print(f"Wrote {out_pak} ({len(pak)} bytes, {len(cluts)} CLUTs, {num_tiles} tiles)")
-
-    if dump_ppm:
-        os.makedirs(dump_ppm, exist_ok=True)
-        ppm_path = os.path.join(dump_ppm, "no3_tileset.ppm")
-        write_tiles_ppm(ppm_path, tiles_bytes, num_tiles, cluts[0])
-        print(f"Wrote preview {ppm_path}")
+    print(f"Wrote {out_pak}: {len(pak)} bytes (v2, {len(selected_rooms)} rooms, "
+          f"{len(arc_frames)} ARC_F frames / {len(arc_pix)} px bytes, hud={len(hud_bytes)} B)")
 
 
 def _make_dir_record(name_bytes, lba, size, is_dir=False):
@@ -298,88 +416,113 @@ def _wrap_mode2_2352(sectors_2048):
 
 
 def run_self_test():
+    """Verify ISO9660 parsing + SOTN v2 pak generation + CRC32 integrity on synthetic Mode2 image."""
     with tempfile.TemporaryDirectory() as tmp:
-        # Build synthetic Mode 2/2352 ISO9660 disc containing:
-        #   LBA 16: PVD
-        #   LBA 17: root dir (SLUS_000.67;1, ST/)
-        #   LBA 18: ST/ dir (NO3/)
-        #   LBA 19: ST/NO3/ dir (F_NO3.BIN;1, NO3.BIN;1)
-        #   LBA 20: SLUS_000.67 (64 bytes)
-        #   LBA 21..22: F_NO3.BIN (4096 bytes = 32 tiles)
-        #   LBA 23: NO3.BIN (2048 bytes with synthetic BGR555 CLUT)
-        fno3_data = bytes(((i * 17 + 3) & 0xFF) for i in range(4096))
-        no3_data = bytearray(2048)
-        clut_sample = [0] + [((i * 2) | ((i * 2) << 5) | ((i * 2) << 10)) for i in range(1, 16)]
-        struct.pack_into("<16H", no3_data, 64, *clut_sample)
+        fno3_data = bytes(((i * 13 + 5) & 0xFF) for i in range(0x2000))
+        fgame_data = bytearray(0x42000)
+        struct.pack_into("<16H", fgame_data, 0x41000, *[i * 0x421 for i in range(16)])
+        struct.pack_into("<16H", fgame_data, 0x40FC0, *[i * 0x400 for i in range(16)])
+
+        arc_data = bytearray(0x4000)
+        struct.pack_into("<I", arc_data, 0, ARCF_BASE + 0x20)
+        spr_off = 0x500
+        for i in range(256):
+            struct.pack_into("<I", arc_data, 0x20 + i * 4, ARCF_BASE + spr_off)
+        arc_data[spr_off : spr_off + 4] = bytes([16, 16, 0, 0])
+
+        no3_data = bytearray(0x30000)
+        rooms_off = 0x1000
+        tl_off = 0x1400
+        cluts_off = 0x0200
+        c0_off = 0x0240
+        tdef_off = 0x2000
+        struct.pack_into("<I", no3_data, 0x10, NO3_BASE + rooms_off)
+        struct.pack_into("<I", no3_data, 0x18, NO3_BASE + cluts_off)
+        struct.pack_into("<I", no3_data, 0x20, NO3_BASE + tl_off)
+        struct.pack_into("<I", no3_data, cluts_off, NO3_BASE + c0_off)
+        struct.pack_into("<HHIII", no3_data, c0_off, 5, 0, 0x2000, 32, NO3_BASE + 0x2800)
+        struct.pack_into("<I", no3_data, c0_off + 16, 0xFFFFFFFF)
+
+        struct.pack_into("<IIII", no3_data, tdef_off, NO3_BASE + 0x3000, NO3_BASE + 0x3800,
+                         NO3_BASE + 0x4000, NO3_BASE + 0x4800)
+        for idx, (w_s, h_s) in enumerate([(2, 3), (1, 1), (7, 1)] + [(1, 1)] * 15 + [(18, 1), (1, 1), (1, 1)]):
+            no3_data[rooms_off + idx * 8 : rooms_off + idx * 8 + 8] = bytes([0, 0, w_s - 1, h_s - 1, idx, 0, 0, 0])
+            ldef_off = 0x5000 + idx * 32
+            struct.pack_into("<II", no3_data, tl_off + idx * 8, NO3_BASE + ldef_off, NO3_BASE + ldef_off + 16)
+            struct.pack_into("<II", no3_data, ldef_off, NO3_BASE + 0x8000, NO3_BASE + tdef_off)
+            struct.pack_into("<II", no3_data, ldef_off + 16, NO3_BASE + 0x8000, NO3_BASE + tdef_off)
+        no3_data[rooms_off + 21 * 8] = 0x40
+
+        def pad_secs(b):
+            n = (len(b) + 2047) // 2048
+            return [b[i * 2048 : (i + 1) * 2048].ljust(2048, b"\x00") for i in range(n)]
+
+        lba = 22
+        lba_no3 = lba; secs_no3 = pad_secs(bytes(no3_data)); lba += len(secs_no3)
+        lba_fno3 = lba; secs_fno3 = pad_secs(fno3_data); lba += len(secs_fno3)
+        lba_arc = lba; secs_arc = pad_secs(bytes(arc_data)); lba += len(secs_arc)
+        lba_fgm = lba; secs_fgm = pad_secs(bytes(fgame_data)); lba += len(secs_fgm)
 
         root_dir = (
             _make_dir_record(b"\x00", 17, 2048, True)
             + _make_dir_record(b"\x01", 17, 2048, True)
-            + _make_dir_record(b"SLUS_000.67;1", 20, 64, False)
-            + _make_dir_record(b"ST", 18, 2048, True)
+            + _make_dir_record(b"SLES_005.24;1", 21, 64, False)
+            + _make_dir_record(b"BIN", 18, 2048, True)
+            + _make_dir_record(b"ST", 19, 2048, True)
         )
-        st_dir = (
+        bin_dir = (
             _make_dir_record(b"\x00", 18, 2048, True)
             + _make_dir_record(b"\x01", 17, 2048, True)
-            + _make_dir_record(b"NO3", 19, 2048, True)
+            + _make_dir_record(b"ARC_F.BIN;1", lba_arc, len(arc_data), False)
+            + _make_dir_record(b"F_GAME.BIN;1", lba_fgm, len(fgame_data), False)
+        )
+        st_dir = (
+            _make_dir_record(b"\x00", 19, 2048, True)
+            + _make_dir_record(b"\x01", 17, 2048, True)
+            + _make_dir_record(b"NO3", 20, 2048, True)
         )
         no3_dir = (
-            _make_dir_record(b"\x00", 19, 2048, True)
-            + _make_dir_record(b"\x01", 18, 2048, True)
-            + _make_dir_record(b"F_NO3.BIN;1", 21, len(fno3_data), False)
-            + _make_dir_record(b"NO3.BIN;1", 23, len(no3_data), False)
+            _make_dir_record(b"\x00", 20, 2048, True)
+            + _make_dir_record(b"\x01", 19, 2048, True)
+            + _make_dir_record(b"F_NO3.BIN;1", lba_fno3, len(fno3_data), False)
+            + _make_dir_record(b"NO3.BIN;1", lba_no3, len(no3_data), False)
         )
-
         pvd = bytearray(2048)
-        pvd[0] = 1
-        pvd[1:6] = b"CD001"
-        pvd[6] = 1
+        pvd[0] = 1; pvd[1:6] = b"CD001"; pvd[6] = 1
         pvd[156 : 156 + 34] = _make_dir_record(b"\x00", 17, 2048, True)[:34]
 
-        sectors = [b""] * 24
+        sectors = [b""] * 22
         sectors[16] = bytes(pvd)
         sectors[17] = root_dir.ljust(2048, b"\x00")
-        sectors[18] = st_dir.ljust(2048, b"\x00")
-        sectors[19] = no3_dir.ljust(2048, b"\x00")
-        sectors[20] = b"PS-X EXE" + b"\x00" * 56
-        sectors[21] = fno3_data[:2048]
-        sectors[22] = fno3_data[2048:]
-        sectors[23] = bytes(no3_data)
+        sectors[18] = bin_dir.ljust(2048, b"\x00")
+        sectors[19] = st_dir.ljust(2048, b"\x00")
+        sectors[20] = no3_dir.ljust(2048, b"\x00")
+        sectors[21] = b"PS-X EXE".ljust(64, b"\x00")
+        sectors.extend(secs_no3 + secs_fno3 + secs_arc + secs_fgm)
 
-        bin_path = os.path.join(tmp, "sotn_test.bin")
-        cue_path = os.path.join(tmp, "sotn_test.cue")
-        pak_path = os.path.join(tmp, "no3_slice.pak")
-        ppm_dir = os.path.join(tmp, "ppm")
-
+        bin_path = os.path.join(tmp, "sotn_v2_test.bin")
+        pak_path = os.path.join(tmp, "sotn_sles.bmz")
         with open(bin_path, "wb") as f:
             f.write(_wrap_mode2_2352(sectors))
-        with open(cue_path, "w", encoding="utf-8") as f:
-            f.write('FILE "sotn_test.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n')
 
-        inspect_disc(cue_path)
-        extract_disc(cue_path, pak_path, dump_ppm=ppm_dir)
+        inspect_disc(bin_path)
+        extract_disc(bin_path, pak_path)
 
-        with open(pak_path, "rb") as f:
-            pak = f.read()
-        magic, ver, flags, ncluts, ntiles, spr_b, rw, rh, crc = struct.unpack_from("<4sHHHHIHHI", pak, 0)
-        assert magic == PAK_MAGIC, magic
-        assert ver == PAK_VERSION, ver
-        assert (flags & (PAK_HAS_CLUTS | PAK_HAS_TILES)) == (PAK_HAS_CLUTS | PAK_HAS_TILES)
-        assert ncluts == 8, ncluts
-        assert ntiles == 32, ntiles
-        assert spr_b == 0 and rw == 0 and rh == 0
-        assert (zlib.crc32(pak[24:]) & 0xFFFFFFFF) == crc
-        assert os.path.isfile(os.path.join(ppm_dir, "no3_tileset.ppm"))
-    print("sotn_extract self-test: PASS")
+        pak = open(pak_path, "rb").read()
+        hdr = struct.unpack_from("<4sHHIHHHHIII", pak, 0)
+        magic, ver, flags, fno3_b, ncluts, ntdefs, nrooms, narc, apix_b, hud_b, crc = hdr
+        assert magic == PAK_MAGIC and ver == PAK_VERSION_V2
+        assert ncluts == 256 and ntdefs == 2048 and nrooms == 4 and narc == len(CANONICAL_ARC_INDICES)
+        assert (zlib.crc32(pak[32:]) & 0xFFFFFFFF) == crc
+    print("sotn_extract v2 self-test: PASS")
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Clean-room SLUS-00067 SOTN extractor")
+    ap = argparse.ArgumentParser(description="Clean-room SLES-00524 / SLUS-00067 SOTN v2 extractor")
     ap.add_argument("disc", nargs="?", help="Path to .cue, .bin, or .iso")
-    ap.add_argument("-o", "--output", default="no3_slice.pak", help="Output .pak path")
+    ap.add_argument("-o", "--output", default="build/sotn_sles.bmz", help="Output .bmz/.pak path")
     ap.add_argument("--inspect", action="store_true", help="Inspect ISO9660 filesystem")
-    ap.add_argument("--dump-ppm", default=None, help="Optional directory to write tileset PPM")
-    ap.add_argument("--self-test", action="store_true", help="Run synthetic ISO9660 self-test")
+    ap.add_argument("--self-test", action="store_true", help="Run synthetic ISO9660 v2 self-test")
     args = ap.parse_args()
 
     if args.self_test:
@@ -390,7 +533,7 @@ def main():
     if args.inspect:
         inspect_disc(args.disc)
         return 0
-    extract_disc(args.disc, args.output, dump_ppm=args.dump_ppm)
+    extract_disc(args.disc, args.output)
     return 0
 
 
