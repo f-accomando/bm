@@ -26,6 +26,7 @@
 #include "drivers/timer.h"
 #include "drivers/watchdog.h"
 #include "audio/audio.h"
+#include "audio/synth.h"
 
 #include <string.h>
 
@@ -548,19 +549,19 @@ typedef struct {
     uint8_t len, idx, timer, ch;
 } sfx_slot_t;
 
-static const sfx_step_t s_sfx_coin[]    = { { 988, 4, 1, 95 }, { 1319, 18, 1, 95 } };
-static const sfx_step_t s_sfx_jump[]    = { { 260, 2, 1, 85 }, { 330, 2, 1, 85 }, { 420, 2, 1, 85 }, { 520, 3, 1, 80 } };
-static const sfx_step_t s_sfx_sprout[]  = { { 330, 3, 1, 80 }, { 392, 3, 1, 80 }, { 494, 3, 1, 80 }, { 587, 3, 1, 80 }, { 659, 4, 1, 80 }, { 784, 5, 1, 80 } };
-static const sfx_step_t s_sfx_power[]   = { { 523, 2, 1, 95 }, { 659, 2, 1, 95 }, { 784, 2, 1, 95 }, { 1047, 2, 1, 95 }, { 587, 2, 1, 95 }, { 740, 2, 1, 95 }, { 880, 2, 1, 95 }, { 1175, 4, 1, 95 }, { 1047, 6, 1, 95 } };
-static const sfx_step_t s_sfx_1up[]     = { { 1319, 4, 1, 95 }, { 1568, 4, 1, 95 }, { 2637, 4, 1, 95 }, { 2093, 4, 1, 95 }, { 2349, 4, 1, 95 }, { 3136, 8, 1, 95 } };
-static const sfx_step_t s_sfx_pipe[]    = { { 440, 3, 2, 95 }, { 330, 3, 2, 95 }, { 220, 4, 2, 95 }, { 440, 3, 2, 95 }, { 330, 3, 2, 95 }, { 180, 5, 2, 95 } };
-static const sfx_step_t s_sfx_stomp[]   = { { 260, 2, 2, 95 }, { 190, 3, 2, 90 } };
-static const sfx_step_t s_sfx_kick[]    = { { 360, 2, 2, 95 }, { 520, 3, 2, 90 } };
-static const sfx_step_t s_sfx_fire[]    = { { 780, 2, 1, 80 }, { 540, 2, 1, 75 } };
-static const sfx_step_t s_sfx_brick[]   = { { 220, 2, 3, 90 }, { 140, 3, 3, 85 } };
-static const sfx_step_t s_sfx_bump[]    = { { 160, 2, 2, 75 }, { 120, 2, 2, 65 } };
-static const sfx_step_t s_sfx_bflame[]  = { { 180, 4, 3, 85 }, { 120, 8, 3, 75 } };
-static const sfx_step_t s_sfx_bfall[]   = { { 330, 4, 2, 95 }, { 260, 4, 2, 95 }, { 196, 5, 2, 95 }, { 130, 8, 2, 95 } };
+static const sfx_step_t s_sfx_coin[]    = { { 988, 4, SYNTH_SQUARE, 95 }, { 1319, 18, SYNTH_SQUARE, 95 } };
+static const sfx_step_t s_sfx_jump[]    = { { 260, 2, SYNTH_SQUARE, 85 }, { 330, 2, SYNTH_SQUARE, 85 }, { 420, 2, SYNTH_SQUARE, 85 }, { 520, 3, SYNTH_SQUARE, 80 } };
+static const sfx_step_t s_sfx_sprout[]  = { { 330, 3, SYNTH_SQUARE, 80 }, { 392, 3, SYNTH_SQUARE, 80 }, { 494, 3, SYNTH_SQUARE, 80 }, { 587, 3, SYNTH_SQUARE, 80 }, { 659, 4, SYNTH_SQUARE, 80 }, { 784, 5, SYNTH_SQUARE, 80 } };
+static const sfx_step_t s_sfx_power[]   = { { 523, 2, SYNTH_SQUARE, 95 }, { 659, 2, SYNTH_SQUARE, 95 }, { 784, 2, SYNTH_SQUARE, 95 }, { 1047, 2, SYNTH_SQUARE, 95 }, { 587, 2, SYNTH_SQUARE, 95 }, { 740, 2, SYNTH_SQUARE, 95 }, { 880, 2, SYNTH_SQUARE, 95 }, { 1175, 4, SYNTH_SQUARE, 95 }, { 1047, 6, SYNTH_SQUARE, 95 } };
+static const sfx_step_t s_sfx_1up[]     = { { 1319, 4, SYNTH_SQUARE, 95 }, { 1568, 4, SYNTH_SQUARE, 95 }, { 2637, 4, SYNTH_SQUARE, 95 }, { 2093, 4, SYNTH_SQUARE, 95 }, { 2349, 4, SYNTH_SQUARE, 95 }, { 3136, 8, SYNTH_SQUARE, 95 } };
+static const sfx_step_t s_sfx_pipe[]    = { { 440, 3, SYNTH_TRIANGLE, 95 }, { 330, 3, SYNTH_TRIANGLE, 95 }, { 220, 4, SYNTH_TRIANGLE, 95 }, { 440, 3, SYNTH_TRIANGLE, 95 }, { 330, 3, SYNTH_TRIANGLE, 95 }, { 180, 5, SYNTH_TRIANGLE, 95 } };
+static const sfx_step_t s_sfx_stomp[]   = { { 260, 2, SYNTH_TRIANGLE, 95 }, { 190, 3, SYNTH_TRIANGLE, 90 } };
+static const sfx_step_t s_sfx_kick[]    = { { 360, 2, SYNTH_TRIANGLE, 95 }, { 520, 3, SYNTH_TRIANGLE, 90 } };
+static const sfx_step_t s_sfx_fire[]    = { { 780, 2, SYNTH_SQUARE, 80 }, { 540, 2, SYNTH_SQUARE, 75 } };
+static const sfx_step_t s_sfx_brick[]   = { { 220, 2, SYNTH_NOISE, 90 }, { 140, 3, SYNTH_NOISE, 85 } };
+static const sfx_step_t s_sfx_bump[]    = { { 160, 2, SYNTH_TRIANGLE, 75 }, { 120, 2, SYNTH_TRIANGLE, 65 } };
+static const sfx_step_t s_sfx_bflame[]  = { { 180, 4, SYNTH_NOISE, 85 }, { 120, 8, SYNTH_NOISE, 75 } };
+static const sfx_step_t s_sfx_bfall[]   = { { 330, 4, SYNTH_TRIANGLE, 95 }, { 260, 4, SYNTH_TRIANGLE, 95 }, { 196, 5, SYNTH_TRIANGLE, 95 }, { 130, 8, SYNTH_TRIANGLE, 95 } };
 
 static void sfx_trigger(sfx_slot_t *s, int id)
 {
@@ -598,17 +599,71 @@ static void sfx_tick(sfx_slot_t *s)
     }
 }
 
-static void play_music_step(const smb_step_t *n, uint32_t frames)
+static void nes_audio_configure(void)
 {
-    uint32_t ms = frames * 17u;
-    if (ms < 30u) ms = 30u;
-    if (n->p2_hz  > 0) audio_note(3, (float)n->p2_hz,  ms, 1, 52); /* Pulse 2 (lead) */
-    if (n->tri_hz > 0) audio_note(4, (float)n->tri_hz, ms, 2, 44); /* Triangle (bass) */
-    if (n->p1_hz  > 0) audio_note(5, (float)n->p1_hz,  ms, 1, 26); /* Pulse 1 (harmony) */
-    if (n->noise  > 0) {
-        static const float nfq[4] = { 0.0f, 2200.0f, 800.0f, 260.0f };
-        audio_note(6, nfq[n->noise & 3], 18, 3, (n->noise == 1) ? 14 : 24);
+    audio_reset();
+    volatile uint8_t *regs = audio_regs();
+    for (unsigned ch = 0; ch < 7; ch++) {
+        regs[ch * SYNTH_VOICE_BYTES + SYNTH_REVERB] = 0;
+        regs[ch * SYNTH_VOICE_BYTES + SYNTH_FLAGS]  = SYNTH_FLAG_RAW;
     }
+    audio_duty(0, 64); audio_duty(1, 64); audio_duty(3, 64); audio_duty(5, 64);
+    audio_envelope(0, 0, 4,  200, 1);
+    audio_envelope(1, 0, 8,  190, 2);
+    audio_envelope(2, 0, 6,  180, 1);
+    audio_envelope(3, 0, 16, 145, 2); /* Pulse 2 (lead) */
+    audio_envelope(4, 0, 0,  255, 1); /* Triangle (bass) */
+    audio_envelope(5, 0, 16, 120, 2); /* Pulse 1 (harmony) */
+    audio_envelope(6, 0, 3,  0,   1); /* Noise (hi-hat/snare/kick) */
+}
+
+static void nes_audio_silence_bgm(void)
+{
+    for (unsigned ch = 3; ch <= 6; ch++) audio_note_off(ch);
+}
+
+static uint32_t gate_ms(uint8_t len_frames, int hurry, uint32_t scale_ms)
+{
+    uint32_t lf = len_frames ? len_frames : 1u;
+    if (hurry) {
+        lf = (lf * 2u) / 3u;
+        if (lf < 2u) lf = 2u;
+    }
+    uint32_t ms = lf * scale_ms;
+    return (ms < 25u) ? 25u : ms;
+}
+
+static void play_music_step(const smb_step_t *n, int hurry)
+{
+    if (n->trig & 0x01u) {
+        if (n->p2_hz > 0) audio_note(3, (float)n->p2_hz, gate_ms(n->p2_len, hurry, 15u), SYNTH_SQUARE, 55);
+        else              audio_note_off(3);
+    }
+    if (n->trig & 0x02u) {
+        if (n->p1_hz > 0) audio_note(5, (float)n->p1_hz, gate_ms(n->p1_len, hurry, 15u), SYNTH_SQUARE, 30);
+        else              audio_note_off(5);
+    }
+    if (n->trig & 0x04u) {
+        if (n->tri_hz > 0) audio_note(4, (float)n->tri_hz, gate_ms(n->tri_len, hurry, 16u), SYNTH_TRIANGLE, 50);
+        else               audio_note_off(4);
+    }
+    if ((n->trig & 0x08u) && n->noise > 0) {
+        static const float nfq[4] = { 0.0f, 3400.0f, 1100.0f, 220.0f };
+        int wave = (n->noise == 1) ? SYNTH_METAL : SYNTH_NOISE;
+        audio_note(6, nfq[n->noise & 3], 18, wave, (n->noise == 1) ? 14 : 22);
+    }
+}
+
+static void draw_small_stand(nes_ppu_t *ppu, int *oam_idx, int sx, int sy, uint8_t attr)
+{
+    if (*oam_idx + 4 > 64 || sx < 0 || sx >= NES_SCREEN_W - 8 || sy < 0 || sy >= NES_SCREEN_H - 8) return;
+    uint8_t ux = (uint8_t)sx, uy = (uint8_t)sy;
+    uint8_t t0 = (attr & NES_OAM_FLIP_H) ? 0x37 : 0x3A;
+    uint8_t t1 = (attr & NES_OAM_FLIP_H) ? 0x3A : 0x37;
+    ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = uy,     .tile = t0,   .attr = attr,                    .x = ux };
+    ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = uy,     .tile = t1,   .attr = attr,                    .x = ux + 8 };
+    ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = uy + 8, .tile = 0x4F, .attr = attr,                    .x = ux };
+    ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = uy + 8, .tile = 0x4F, .attr = attr ^ NES_OAM_FLIP_H,   .x = ux + 8 };
 }
 
 static void draw_black_screen(nes_ppu_t *ppu, int world, int stage, int lives,
@@ -641,10 +696,8 @@ static void draw_black_screen(nes_ppu_t *ppu, int world, int stage, int lives,
         ppu->pal_sp[0][1] = is_luigi ? 0x30 : 0x16;
         ppu->pal_sp[0][2] = 0x27;
         ppu->pal_sp[0][3] = is_luigi ? 0x1A : 0x18;
-        ppu->oam[0] = (nes_oam_entry_t){ .y = 104, .tile = 0x32, .attr = 0, .x = 96 };
-        ppu->oam[1] = (nes_oam_entry_t){ .y = 104, .tile = 0x33, .attr = 0, .x = 104 };
-        ppu->oam[2] = (nes_oam_entry_t){ .y = 112, .tile = 0x34, .attr = 0, .x = 96 };
-        ppu->oam[3] = (nes_oam_entry_t){ .y = 112, .tile = 0x35, .attr = 0, .x = 104 };
+        int oam_idx = 0;
+        draw_small_stand(ppu, &oam_idx, 96, 104, 0);
     }
 }
 
@@ -689,6 +742,9 @@ void nes_ppu_demo(framebuffer_t *fb)
     int flag_y = 48;
     int grow_timer = 0;
     int death_timer = 0;
+    int death_is_pit = 0;
+    uint32_t death_freeze_frame = 0;
+    uint32_t walk_phase = 0;
     int pre_timer = 0;
     int pre_mode = 0; /* 0 = WORLD X-Y, 1 = TIME UP, 2 = GAME OVER */
     int time_up_flag = 0;
@@ -740,6 +796,7 @@ void nes_ppu_demo(framebuffer_t *fb)
 
     /* Drain any leftover keypress (e.g. Enter/A used to launch from Games menu) */
     while (input_remote_getc() >= 0) {}
+    nes_audio_configure();
     int title_armed = 0;
     uint32_t prev_btn = 0;
 
@@ -826,7 +883,7 @@ void nes_ppu_demo(framebuffer_t *fb)
                     const smb_step_t *n = &smb_sfx_gameover[music_step++];
                     uint32_t f = n->frames ? n->frames : 8u;
                     music_timer = f;
-                    play_music_step(n, f);
+                    play_music_step(n, 0);
                 }
             }
             if (pre_timer <= 0 || (pre_mode == 2 && (jump_edge || start_pressed))) {
@@ -935,12 +992,13 @@ void nes_ppu_demo(framebuffer_t *fb)
                 int step = (timer_sec >= 8) ? 8 : timer_sec;
                 timer_sec -= step;
                 score += (uint32_t)step * 50u;
-                audio_note(1, 1318.5f, 18, 1, 55);
+                audio_note(1, 1318.5f, 18, SYNTH_SQUARE, 55);
             } else if (flag_fireworks > 0 && (flag_anim % 25) == 0) {
                 flag_fireworks--;
                 score += 500;
-                audio_note(2, 110.0f, 120, 2, 95);
+                audio_note(2, 110.0f, 120, SYNTH_NOISE, 95);
             } else if (flag_anim > 170 && flag_fireworks == 0) {
+                nes_audio_silence_bgm();
                 stage_idx = (stage_idx + 1) % NES_NUM_STAGES;
                 checkpoint_reached = 0;
                 pre_mode = 0; pre_timer = 140; time_up_flag = 0;
@@ -956,16 +1014,31 @@ void nes_ppu_demo(framebuffer_t *fb)
                     const smb_step_t *n = &smb_sfx_flagpole[music_step++];
                     uint32_t f = n->frames ? n->frames : 6u;
                     music_timer = f;
-                    play_music_step(n, f);
+                    play_music_step(n, 0);
                 }
             }
             nes_asm_clear_oam(ppu.oam, 64);
             uint8_t my = (uint8_t)(mario_y.pos_y >> 8);
             uint8_t mx = (uint8_t)((pos_x >> 8) - cam_x);
-            ppu.oam[0] = (nes_oam_entry_t){ .y = my,     .tile = 0x32, .attr = 0, .x = mx };
-            ppu.oam[1] = (nes_oam_entry_t){ .y = my,     .tile = 0x33, .attr = 0, .x = mx + 8 };
-            ppu.oam[2] = (nes_oam_entry_t){ .y = my + 8, .tile = 0x34, .attr = 0, .x = mx };
-            ppu.oam[3] = (nes_oam_entry_t){ .y = my + 8, .tile = 0x35, .attr = 0, .x = mx + 8 };
+            if ((pos_x >> 12) < lvl.flag_col + 5) {
+                if (py < 192 && flag_anim < 80) {
+                    ppu.oam[0] = (nes_oam_entry_t){ .y = my,     .tile = 0x32, .attr = 0, .x = mx };
+                    ppu.oam[1] = (nes_oam_entry_t){ .y = my,     .tile = 0x33, .attr = 0, .x = mx + 8 };
+                    ppu.oam[2] = (nes_oam_entry_t){ .y = my + 8, .tile = 0x90, .attr = 0, .x = mx };
+                    ppu.oam[3] = (nes_oam_entry_t){ .y = my + 8, .tile = 0x91, .attr = 0, .x = mx + 8 };
+                } else {
+                    static const uint8_t fw[3][4] = {
+                        { 0x32, 0x33, 0x34, 0x35 },
+                        { 0x36, 0x37, 0x38, 0x39 },
+                        { 0x3A, 0x37, 0x3B, 0x3C }
+                    };
+                    const uint8_t *g = fw[(flag_anim >> 2) % 3u];
+                    ppu.oam[0] = (nes_oam_entry_t){ .y = my,     .tile = g[0], .attr = 0, .x = mx };
+                    ppu.oam[1] = (nes_oam_entry_t){ .y = my,     .tile = g[1], .attr = 0, .x = mx + 8 };
+                    ppu.oam[2] = (nes_oam_entry_t){ .y = my + 8, .tile = g[2], .attr = 0, .x = mx };
+                    ppu.oam[3] = (nes_oam_entry_t){ .y = my + 8, .tile = g[3], .attr = 0, .x = mx + 8 };
+                }
+            }
             int fx = lvl.flag_col * 16 - cam_x - 8;
             if (fx >= 0 && fx < NES_SCREEN_W - 8) {
                 ppu.oam[4] = (nes_oam_entry_t){ .y = (uint8_t)flag_y, .tile = 0x7E, .attr = 2, .x = (uint8_t)fx };
@@ -1035,6 +1108,7 @@ void nes_ppu_demo(framebuffer_t *fb)
                     nt_puts_screen(&ppu, cam_x, 8, 14, "ANOTHER CASTLE!");
                 }
             } else if (castle_timer > 260) {
+                nes_audio_silence_bgm();
                 stage_idx = (stage_idx + 1) % NES_NUM_STAGES;
                 checkpoint_reached = 0;
                 pre_mode = 0; pre_timer = 140; time_up_flag = 0;
@@ -1053,17 +1127,27 @@ void nes_ppu_demo(framebuffer_t *fb)
                     const smb_step_t *n = &seq[music_step++];
                     uint32_t f = n->frames ? n->frames : 6u;
                     music_timer = f;
-                    play_music_step(n, f);
+                    play_music_step(n, 0);
                 }
             }
             nes_asm_clear_oam(ppu.oam, 64);
             int oam_idx = 0;
-            uint8_t my = (uint8_t)(mario_y.pos_y >> 8);
-            uint8_t mx = (uint8_t)((pos_x >> 8) - cam_x);
-            ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = my,     .tile = 0x32, .attr = 0, .x = mx };
-            ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = my,     .tile = 0x33, .attr = 0, .x = mx + 8 };
-            ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = my + 8, .tile = 0x34, .attr = 0, .x = mx };
-            ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = my + 8, .tile = 0x35, .attr = 0, .x = mx + 8 };
+            if (bridge_step >= 13 && (pos_x >> 12) < lvl.axe_col + 5) {
+                static const uint8_t cw[3][4] = {
+                    { 0x32, 0x33, 0x34, 0x35 },
+                    { 0x36, 0x37, 0x38, 0x39 },
+                    { 0x3A, 0x37, 0x3B, 0x3C }
+                };
+                const uint8_t *g = cw[(castle_timer >> 2) % 3u];
+                uint8_t my = (uint8_t)(mario_y.pos_y >> 8);
+                uint8_t mx = (uint8_t)((pos_x >> 8) - cam_x);
+                ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = my,     .tile = g[0], .attr = 0, .x = mx };
+                ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = my,     .tile = g[1], .attr = 0, .x = mx + 8 };
+                ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = my + 8, .tile = g[2], .attr = 0, .x = mx };
+                ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = my + 8, .tile = g[3], .attr = 0, .x = mx + 8 };
+            } else {
+                draw_small_stand(&ppu, &oam_idx, (pos_x >> 8) - cam_x, mario_y.pos_y >> 8, 0);
+            }
             nes_entities_render(&ents, &ppu, cam_x, frame, &oam_idx);
             hud_update(&ppu, score, coins, s_stages[stage_idx].world, s_stages[stage_idx].stage,
                        timer_sec, cur_player == 1, 0);
@@ -1075,9 +1159,9 @@ void nes_ppu_demo(framebuffer_t *fb)
         }
 
         if (game_state == 4) {
-            /* Mario Death Hop animation + authentic death jingle (150 frames) */
+            /* Mario Death Hop animation + authentic PAL Death jingle (180 frames) */
             death_timer++;
-            if (death_timer > 18) {
+            if (!death_is_pit && death_timer > 24) {
                 mario_y.vel_y += 0x0028;
                 mario_y.pos_y += mario_y.vel_y;
             }
@@ -1087,22 +1171,29 @@ void nes_ppu_demo(framebuffer_t *fb)
                     const smb_step_t *n = &smb_sfx_death[music_step++];
                     uint32_t f = n->frames ? n->frames : 6u;
                     music_timer = f;
-                    play_music_step(n, f);
+                    play_music_step(n, 0);
                 }
             }
             nes_asm_clear_oam(ppu.oam, 64);
-            uint8_t dy = (uint8_t)(mario_y.pos_y >> 8);
-            uint8_t dx = (uint8_t)((pos_x >> 8) - cam_x);
-            if (dy < NES_SCREEN_H) {
-                ppu.oam[0] = (nes_oam_entry_t){ .y = dy,     .tile = 0x4F, .attr = 0, .x = dx };
-                ppu.oam[1] = (nes_oam_entry_t){ .y = dy,     .tile = 0x4F, .attr = NES_OAM_FLIP_H, .x = dx + 8 };
-                ppu.oam[2] = (nes_oam_entry_t){ .y = dy + 8, .tile = 0x4E, .attr = 0, .x = dx };
-                ppu.oam[3] = (nes_oam_entry_t){ .y = dy + 8, .tile = 0x4E, .attr = NES_OAM_FLIP_H, .x = dx + 8 };
+            int oam_idx = 0;
+            int dy = mario_y.pos_y >> 8;
+            int dx = (pos_x >> 8) - cam_x;
+            if (!death_is_pit && dx >= 0 && dx < NES_SCREEN_W - 8) {
+                if (dy >= 0 && dy < NES_SCREEN_H) {
+                    ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = (uint8_t)dy, .tile = 0x9E, .attr = 0,              .x = (uint8_t)dx };
+                    ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = (uint8_t)dy, .tile = 0x9E, .attr = NES_OAM_FLIP_H, .x = (uint8_t)(dx + 8) };
+                }
+                if (dy + 8 >= 0 && dy + 8 < NES_SCREEN_H) {
+                    ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = (uint8_t)(dy + 8), .tile = 0x9F, .attr = 0,              .x = (uint8_t)dx };
+                    ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = (uint8_t)(dy + 8), .tile = 0x9F, .attr = NES_OAM_FLIP_H, .x = (uint8_t)(dx + 8) };
+                }
             }
+            nes_entities_render(&ents, &ppu, cam_x, death_freeze_frame, &oam_idx);
             nes_ppu_render_frame(&ppu, nes_fb);
             blit_scaled_to_fb(fb, nes_fb, NES_SCREEN_W, NES_SCREEN_H);
             frame++;
-            if (death_timer >= 150) {
+            if (death_timer >= 180) {
+                nes_audio_silence_bgm();
                 lives--;
                 is_big = 0;
                 p_save[cur_player] = (smb_player_save_t){
@@ -1141,18 +1232,14 @@ void nes_ppu_demo(framebuffer_t *fb)
         if (game_state != 1) {
             /* Render static Title Screen frame without advancing physics */
             nes_asm_clear_oam(ppu.oam, 64);
-            uint8_t my = (uint8_t)(mario_y.pos_y >> 8);
-            uint8_t mx = (uint8_t)((pos_x >> 8) - cam_x);
-            ppu.oam[0] = (nes_oam_entry_t){ .y = my,     .tile = 0x32, .attr = 0, .x = mx };
-            ppu.oam[1] = (nes_oam_entry_t){ .y = my,     .tile = 0x33, .attr = 0, .x = mx + 8 };
-            ppu.oam[2] = (nes_oam_entry_t){ .y = my + 8, .tile = 0x34, .attr = 0, .x = mx };
-            ppu.oam[3] = (nes_oam_entry_t){ .y = my + 8, .tile = 0x35, .attr = 0, .x = mx + 8 };
+            int oam_idx = 0;
+            draw_small_stand(&ppu, &oam_idx, (pos_x >> 8) - cam_x, mario_y.pos_y >> 8, 0);
             if (game_state == 0) {
                 uint8_t cy = menu_sel ? 156 : 140;
-                ppu.oam[4] = (nes_oam_entry_t){ .y = cy,     .tile = 0x76, .attr = 0, .x = 68 };
-                ppu.oam[5] = (nes_oam_entry_t){ .y = cy,     .tile = 0x77, .attr = 0, .x = 76 };
-                ppu.oam[6] = (nes_oam_entry_t){ .y = cy + 8, .tile = 0x78, .attr = 0, .x = 68 };
-                ppu.oam[7] = (nes_oam_entry_t){ .y = cy + 8, .tile = 0x79, .attr = 0, .x = 76 };
+                ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = cy,     .tile = 0x76, .attr = 0, .x = 68 };
+                ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = cy,     .tile = 0x77, .attr = 0, .x = 76 };
+                ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = cy + 8, .tile = 0x78, .attr = 0, .x = 68 };
+                ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = cy + 8, .tile = 0x79, .attr = 0, .x = 76 };
             }
             nes_ppu_render_frame(&ppu, nes_fb);
             blit_scaled_to_fb(fb, nes_fb, NES_SCREEN_W, NES_SCREEN_H);
@@ -1162,6 +1249,7 @@ void nes_ppu_demo(framebuffer_t *fb)
         }
 
         if (next_stage) {
+            nes_audio_silence_bgm();
             stage_idx = (stage_idx + 1) % NES_NUM_STAGES;
             checkpoint_reached = 0;
             pre_mode = 0; pre_timer = 140; time_up_flag = 0;
@@ -1199,7 +1287,7 @@ void nes_ppu_demo(framebuffer_t *fb)
             if (jump_edge) {
                 climbing_vine = 0;
                 mario_y.vel_y = -0x0380;
-                mario_y.grav_hold = 0x0020; mario_y.grav_fall = 0x0070; mario_y.jump_latch = 1;
+                mario_y.grav_hold = 0x0020; mario_y.grav_fall = 0x0070; mario_y.jump_latch = 0;
                 sfx_trigger(sfx, SFX_JUMP);
             } else if ((mario_y.pos_y >> 8) < 36) {
                 /* Enter Cloud Bonus Heaven (smb_all_areas[14]) */
@@ -1249,7 +1337,7 @@ void nes_ppu_demo(framebuffer_t *fb)
                     mario_y.grav_fall = 0x0070;
                     sfx_trigger(sfx, SFX_JUMP);
                 }
-                mario_y.jump_latch = 1;
+                mario_y.jump_latch = 0;
                 on_ground = 0;
             }
 
@@ -1342,7 +1430,7 @@ void nes_ppu_demo(framebuffer_t *fb)
                             mario_y.vel_y     = jump_held ? -0x0680 : -0x0480;
                             mario_y.grav_hold = 0x0020;
                             mario_y.grav_fall = 0x0070;
-                            mario_y.jump_latch = jump_held;
+                            mario_y.jump_latch = jump_held ? 0 : 1;
                             on_ground = 0;
                             sfx_trigger(sfx, SFX_JUMP);
                         } else {
@@ -1369,11 +1457,16 @@ void nes_ppu_demo(framebuffer_t *fb)
                             mario_y.pos_y = (40 << 8); mario_y.vel_y = 0;
                             music_step = 0; music_timer = 1;
                         } else {
-                            /* Fell in pit -> SMB1 death hop sequence */
+                            /* Fell in pit -> stay hidden below screen + PAL Death jingle */
                             game_state = 4;
                             death_timer = 0;
-                            mario_y.vel_y = -(0x0400);
+                            death_is_pit = 1;
+                            death_freeze_frame = frame;
+                            mario_y.pos_y = ((NES_SCREEN_H + 32) << 8);
+                            mario_y.vel_y = 0;
                             vel_x = 0;
+                            memset(sfx, 0, sizeof(sfx));
+                            nes_audio_silence_bgm();
                             music_step = 0; music_timer = 1;
                             continue;
                         }
@@ -1553,8 +1646,12 @@ void nes_ppu_demo(framebuffer_t *fb)
             } else {
                 game_state = 4;
                 death_timer = 0;
+                death_is_pit = 0;
+                death_freeze_frame = frame;
                 mario_y.vel_y = -(0x0400);
                 vel_x = 0;
+                memset(sfx, 0, sizeof(sfx));
+                nes_audio_silence_bgm();
                 music_step = 0; music_timer = 1;
                 continue;
             }
@@ -1567,6 +1664,7 @@ void nes_ppu_demo(framebuffer_t *fb)
 
         /* Castle Axe -> sequential bridge collapse + Bowser lava fall + Toad/Peach ending */
         if (cur_atype == AREA_CASTLE && lvl.axe_col >= 0 && (pos_x >> 12) >= lvl.axe_col) {
+            nes_audio_silence_bgm();
             nes_entities_spawn_npc(&ents, (lvl.axe_col + 5) * 16, 176, stage_idx == NES_NUM_STAGES - 1);
             score += 5000 + (uint32_t)timer_sec * 10u;
             game_state = 5;
@@ -1580,6 +1678,7 @@ void nes_ppu_demo(framebuffer_t *fb)
 
         /* Flagpole reached -> 5-tier SMB1 height score + slide & fireworks */
         if (!in_subarea && lvl.flag_col >= 0 && (pos_x >> 12) >= lvl.flag_col) {
+            nes_audio_silence_bgm();
             int fy = mario_y.pos_y >> 8;
             if (fy <= 72)       score += 5000;
             else if (fy <= 104) score += 2000;
@@ -1646,40 +1745,50 @@ void nes_ppu_demo(framebuffer_t *fb)
         static const uint8_t q_shimmer[6] = { 0x27, 0x27, 0x27, 0x17, 0x07, 0x17 };
         ppu.pal_bg[3][1] = q_shimmer[(frame >> 3) % 6u];
 
-        /* Authentic PlayerGfxTbl ($EE1E..$EEBF) poses for Small & Big Mario */
-        static const uint8_t s_small_gfx[8][4] = {
-            { 0x32, 0x33, 0x34, 0x35 }, /* 0: Stand */
-            { 0x36, 0x37, 0x38, 0x39 }, /* 1: Walk 1 */
-            { 0x3A, 0x37, 0x3B, 0x3C }, /* 2: Walk 2 */
-            { 0x3D, 0x3E, 0x3F, 0x40 }, /* 3: Walk 3 */
-            { 0x32, 0x41, 0x42, 0x43 }, /* 4: Jump */
-            { 0x32, 0x33, 0x44, 0x45 }, /* 5: Swim 1 */
-            { 0x32, 0x33, 0x44, 0x47 }, /* 6: Swim 2 */
-            { 0x32, 0x33, 0x48, 0x49 }, /* 7: Swim 3 */
+        /* Authentic PlayerGfxTbl ($EE1E..$EEDF) poses verified from PAL CHR-ROM */
+        static const uint8_t s_small_gfx[11][4] = {
+            { 0x3A, 0x37, 0x4F, 0x4F }, /*  0: Stand (+B8, feet mirrored) */
+            { 0x32, 0x33, 0x34, 0x35 }, /*  1: Walk 1 (+60) */
+            { 0x36, 0x37, 0x38, 0x39 }, /*  2: Walk 2 (+68) */
+            { 0x3A, 0x37, 0x3B, 0x3C }, /*  3: Walk 3 (+70) */
+            { 0x32, 0x41, 0x42, 0x43 }, /*  4: Jump (+80) */
+            { 0x3D, 0x3E, 0x3F, 0x40 }, /*  5: Skid (+78) */
+            { 0x32, 0x33, 0x44, 0x45 }, /*  6: Swim 1 (+88) */
+            { 0x32, 0x33, 0x44, 0x47 }, /*  7: Swim 2 (+90) */
+            { 0x32, 0x33, 0x48, 0x49 }, /*  8: Swim 3 (+98) */
+            { 0x32, 0x33, 0x90, 0x91 }, /*  9: Climb 1 (+A0) */
+            { 0x3A, 0x37, 0x92, 0x93 }, /* 10: Climb 2 (+A8) */
         };
-        static const uint8_t s_big_gfx[7][8] = {
-            { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07 }, /* 0: Stand */
-            { 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F }, /* 1: Walk 1 */
-            { 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17 }, /* 2: Walk 2 */
-            { 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F }, /* 3: Walk 3 */
-            { 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27 }, /* 4: Jump */
-            { 0x08, 0x09, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D }, /* 5: Skid */
-            { 0xFC, 0xFC, 0x08, 0x09, 0x58, 0x59, 0x5A, 0x5A }, /* 6: Crouch ($EE6E) */
+        static const uint8_t s_big_gfx[9][8] = {
+            { 0x08, 0x09, 0x28, 0x29, 0x2A, 0x2B, 0x0E, 0x0F }, /* 0: Stand (+58) */
+            { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07 }, /* 1: Walk 1 (+00) */
+            { 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F }, /* 2: Walk 2 (+08) */
+            { 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17 }, /* 3: Walk 3 (+10) */
+            { 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27 }, /* 4: Jump (+20) */
+            { 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F }, /* 5: Skid (+18) */
+            { 0xFC, 0xFC, 0x08, 0x09, 0x58, 0x59, 0x5A, 0x5A }, /* 6: Crouch (+50) */
+            { 0x08, 0x09, 0x28, 0x29, 0x2A, 0x2B, 0x5C, 0x5D }, /* 7: Climb 1 (+40) */
+            { 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x5E, 0x5F }, /* 8: Climb 2 (+48) */
         };
 
         int pose = 0;
         if (is_crouching) {
             pose = 6;
+            walk_phase = 0;
         } else if (climbing_vine) {
-            pose = 1 + ((frame >> 3) & 1);
+            pose = (is_big ? 7 : 9) + ((frame >> 3) & 1);
+            walk_phase = 0;
         } else if (!on_ground) {
-            pose = is_water ? (5 + ((frame >> 2) % 3u)) : 4;
+            pose = is_water ? (is_big ? 4 : (6 + (int)((frame >> 2) % 3u))) : 4;
         } else if (move_dir != 0 && ((move_dir > 0 && vel_x < -0x0040) || (move_dir < 0 && vel_x > 0x0040))) {
-            pose = is_big ? 5 : 4;
+            pose = 5; /* Skid for both Small (+78) and Big (+18) */
         } else if (vel_x != 0) {
             int spd = (vel_x < 0) ? -vel_x : vel_x;
-            uint32_t div = (spd > 0x0180) ? 2u : 3u;
-            pose = 1 + (int)((frame >> div) % 3u);
+            walk_phase += (spd >= 0x0190) ? 90u : (spd >= 0x0080 ? 54u : 34u);
+            pose = 1 + (int)((walk_phase >> 8) % 3u);
+        } else {
+            walk_phase = 0;
+            pose = 0;
         }
 
         uint8_t my = (uint8_t)(mario_y.pos_y >> 8);
@@ -1704,21 +1813,24 @@ void nes_ppu_demo(framebuffer_t *fb)
         }
         if ((invuln & 2) == 0) {
             if (draw_big) {
-                const uint8_t *g = s_big_gfx[(pose < 7) ? pose : 0];
+                const uint8_t *g = s_big_gfx[(pose < 9) ? pose : 0];
                 for (int row = 0; row < 4; row++) {
                     uint8_t lt = g[row * 2];
                     uint8_t rt = g[row * 2 + 1];
                     if (lt == 0xFC && rt == 0xFC) continue;
                     uint8_t sy = (uint8_t)(my - 16 + row * 8);
-                    ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = sy, .tile = facing_left ? rt : lt, .attr = attr, .x = mx };
-                    ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = sy, .tile = facing_left ? lt : rt, .attr = attr, .x = mx + 8 };
+                    uint8_t a_l = attr;
+                    uint8_t a_r = (lt == rt) ? (attr ^ NES_OAM_FLIP_H) : attr;
+                    ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = sy, .tile = facing_left ? rt : lt, .attr = a_l, .x = mx };
+                    ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = sy, .tile = facing_left ? lt : rt, .attr = a_r, .x = mx + 8 };
                 }
             } else {
-                const uint8_t *g = s_small_gfx[pose & 7];
+                const uint8_t *g = s_small_gfx[(pose < 11) ? pose : 0];
+                uint8_t a_br = (g[2] == g[3]) ? (attr ^ NES_OAM_FLIP_H) : attr;
                 ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = my,     .tile = facing_left ? g[1] : g[0], .attr = attr, .x = mx };
                 ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = my,     .tile = facing_left ? g[0] : g[1], .attr = attr, .x = mx + 8 };
                 ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = my + 8, .tile = facing_left ? g[3] : g[2], .attr = attr, .x = mx };
-                ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = my + 8, .tile = facing_left ? g[2] : g[3], .attr = attr, .x = mx + 8 };
+                ppu.oam[oam_idx++] = (nes_oam_entry_t){ .y = my + 8, .tile = facing_left ? g[2] : g[3], .attr = a_br, .x = mx + 8 };
             }
         }
         /* Block bump vertical bounce overlay (8-frame parabola) */
@@ -1756,8 +1868,12 @@ void nes_ppu_demo(framebuffer_t *fb)
                 time_up_flag = 1;
                 game_state = 4;
                 death_timer = 0;
+                death_is_pit = 0;
+                death_freeze_frame = frame;
                 mario_y.vel_y = -(0x0400);
                 vel_x = 0;
+                memset(sfx, 0, sizeof(sfx));
+                nes_audio_silence_bgm();
                 music_step = 0; music_timer = 1;
                 continue;
             }
@@ -1774,7 +1890,10 @@ void nes_ppu_demo(framebuffer_t *fb)
                     const smb_step_t *n = &smb_sfx_hurry_up[hurry_step++];
                     uint32_t f = n->frames ? n->frames : 6u;
                     hurry_timer = (int)f;
-                    play_music_step(n, f);
+                    play_music_step(n, 0);
+                } else {
+                    hurry_timer = 0;
+                    music_timer = 1;
                 }
             }
         } else if (music_timer > 0 && --music_timer == 0) {
@@ -1796,12 +1915,13 @@ void nes_ppu_demo(framebuffer_t *fb)
             if (music_step >= seq_len) music_step = 0;
             const smb_step_t *n = &seq[music_step++];
             uint32_t f = n->frames ? n->frames : 8u;
-            if (timer_sec < 100 && star_timer == 0) {
+            int hurry = (timer_sec < 100 && star_timer == 0);
+            if (hurry) {
                 f = (f * 2u) / 3u;
                 if (f < 2u) f = 2u;
             }
             music_timer = f;
-            play_music_step(n, f);
+            play_music_step(n, hurry);
         }
 
         nes_ppu_render_frame(&ppu, nes_fb);
@@ -1812,4 +1932,5 @@ void nes_ppu_demo(framebuffer_t *fb)
             /* busy wait on 1 MHz hardware timer */
         }
     }
+    audio_reset();
 }
