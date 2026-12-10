@@ -140,6 +140,9 @@ typedef struct {
     uint8_t cannon_col[16];
     uint8_t cannon_row[16];
     int     num_cannons;
+    uint8_t pipe_col[16];
+    uint8_t pipe_row[16];
+    int     num_pipes;
 } nes_level_t;
 
 /* Decodes a compressed SMB1 area buffer (terminated by 0xFD) into `lvl`. */

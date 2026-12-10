@@ -111,29 +111,36 @@ void nes_entities_init_stage(nes_entity_mgr_t *mgr, const uint8_t *enemy_data,
         uint8_t eid = b1 & 0x3F;
 
         int wx = (page * 16 + x_in_page) * 16;
-        int wy = (y_row < 13) ? (y_row * 16 + 32) : 192;
+        /* ROM $C1DF/$C278: y_row < 13 places the 16px enemy's FEET at row y_row
+         * (top Y = y_row*16 + 16, i.e. 16px above the row's top edge when y_row*16+32). */
+        int wy = (y_row < 13) ? (y_row * 16 + 16) : 192;
+        if (wy < 32) wy = 32;
         if (wy > 192) wy = 192;
+        int wy_obj = (y_row < 13) ? (y_row * 16 + 32) : 192;
 
         if (eid == 0x06) {
             add_entity(mgr, ENT_GOOMBA, wx, wy, -0x0080, 0);
         } else if (eid == 0x37 || eid == 0x39) {
-            add_entity(mgr, ENT_GOOMBA, wx, wy, -0x0080, 0);
-            add_entity(mgr, ENT_GOOMBA, wx + 24, wy, -0x0080, 0);
+            /* GroupEnemy ($C721): 0x37 -> ground (192), 0x39 -> brick ledge (128) */
+            int gwy = (eid == 0x39) ? 128 : 192;
+            add_entity(mgr, ENT_GOOMBA, wx, gwy, -0x0080, 0);
+            add_entity(mgr, ENT_GOOMBA, wx + 24, gwy, -0x0080, 0);
         } else if (eid == 0x38 || eid == 0x3A) {
-            add_entity(mgr, ENT_GOOMBA, wx, wy, -0x0080, 0);
-            add_entity(mgr, ENT_GOOMBA, wx + 24, wy, -0x0080, 0);
-            add_entity(mgr, ENT_GOOMBA, wx + 48, wy, -0x0080, 0);
+            int gwy = (eid == 0x3A) ? 128 : 192;
+            add_entity(mgr, ENT_GOOMBA, wx, gwy, -0x0080, 0);
+            add_entity(mgr, ENT_GOOMBA, wx + 24, gwy, -0x0080, 0);
+            add_entity(mgr, ENT_GOOMBA, wx + 48, gwy, -0x0080, 0);
         } else if (eid == 0x00 || eid == 0x04) {
             add_entity_sub(mgr, ENT_KOOPA, 0, wx, wy, -0x0080, 0, 0);
         } else if (eid == 0x01 || eid == 0x03) {
             add_entity_sub(mgr, ENT_KOOPA_RED, 1, wx, wy, -0x0080, 0, 0);
         } else if (eid == 0x3B) {
-            add_entity_sub(mgr, ENT_KOOPA, 0, wx, wy, -0x0080, 0, 0);
-            add_entity_sub(mgr, ENT_KOOPA, 0, wx + 24, wy, -0x0080, 0, 0);
+            add_entity_sub(mgr, ENT_KOOPA, 0, wx, 192, -0x0080, 0, 0);
+            add_entity_sub(mgr, ENT_KOOPA, 0, wx + 24, 192, -0x0080, 0, 0);
         } else if (eid == 0x3C) {
-            add_entity_sub(mgr, ENT_KOOPA, 0, wx, wy, -0x0080, 0, 0);
-            add_entity_sub(mgr, ENT_KOOPA, 0, wx + 24, wy, -0x0080, 0, 0);
-            add_entity_sub(mgr, ENT_KOOPA, 0, wx + 48, wy, -0x0080, 0, 0);
+            add_entity_sub(mgr, ENT_KOOPA, 0, wx, 192, -0x0080, 0, 0);
+            add_entity_sub(mgr, ENT_KOOPA, 0, wx + 24, 192, -0x0080, 0, 0);
+            add_entity_sub(mgr, ENT_KOOPA, 0, wx + 48, 192, -0x0080, 0, 0);
         } else if (eid == 0x02) {
             add_entity_sub(mgr, ENT_BUZZY, 2, wx, wy, -0x0080, 0, 0);
         } else if (eid == 0x09 || eid == 0x0E || eid == 0x0F || eid == 0x10) {
@@ -142,33 +149,45 @@ void nes_entities_init_stage(nes_entity_mgr_t *mgr, const uint8_t *enemy_data,
         } else if (eid == 0x05) {
             add_entity(mgr, ENT_HAMMER_BRO, wx, wy, -0x0050, 0);
         } else if (eid == 0x07) {
-            add_entity(mgr, ENT_BLOOPER, wx, wy, -0x0060, 0);
+            add_entity(mgr, ENT_BLOOPER, wx, wy_obj, -0x0060, 0);
         } else if (eid == 0x08) {
             add_entity(mgr, ENT_BULLET, wx, wy, -0x0180, 0);
         } else if (eid == 0x0A || eid == 0x0B || eid == 0x14) {
             int32_t cvx = (eid == 0x0A) ? -0x00A0 : (eid == 0x14 ? -0x00C0 : -0x0060);
-            add_entity_sub(mgr, ENT_CHEEP, eid, wx, (eid == 0x14) ? 224 : wy,
+            add_entity_sub(mgr, ENT_CHEEP, eid, wx, (eid == 0x14) ? 224 : wy_obj,
                            cvx, (eid == 0x14) ? -(0x03C0) : 0, 0);
         } else if (eid == 0x0C) {
             add_entity(mgr, ENT_PODOBOO, wx, 224, 0, 0);
         } else if (eid == 0x0D) {
-            /* Piranha sits centered (+8 px) inside pipe at wy + 16, emerges smoothly */
-            add_entity_sub(mgr, ENT_PIRANHA, 0, wx + 8, wy + 16, 0, 0, 0);
+            add_entity_sub(mgr, ENT_PIRANHA, 0, wx + 8, wy_obj, 0, 0, 0);
         } else if (eid == 0x11) {
             add_entity(mgr, ENT_LAKITU, wx, 56, 0x0100, 0);
         } else if (eid == 0x12) {
             add_entity(mgr, ENT_SPINY, wx, wy, -0x0080, 0);
         } else if (eid >= 0x1B && eid <= 0x22) {
-            add_entity_sub(mgr, ENT_FIREBAR, eid, wx + 4, wy + 4, 0, 0, 0);
+            add_entity_sub(mgr, ENT_FIREBAR, eid, wx + 4, wy_obj + 4, 0, 0, 0);
         } else if (eid >= 0x24 && eid <= 0x2C) {
             int32_t pvx = (eid == 0x28 || eid == 0x24) ? 0x0060 : (eid == 0x2B || eid == 0x2C ? 0x0080 : 0);
             int32_t pvy = (eid == 0x25 || eid == 0x26) ? 0x0080 : (eid == 0x27 ? -0x0080 : 0);
-            add_entity_sub(mgr, ENT_PLATFORM, eid, wx, wy, pvx, pvy, 0);
+            add_entity_sub(mgr, ENT_PLATFORM, eid, wx, wy_obj, pvx, pvy, 0);
         } else if (eid == 0x2D) {
             add_entity(mgr, ENT_BOWSER, wx, 152, -0x0030, 0);
         } else if (eid == 0x2F) {
             add_entity(mgr, ENT_SPRING, wx, wy, 0, 0);
         }
+    }
+}
+
+void nes_entities_spawn_pipe_piranhas(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
+                                      int stage_idx, int in_subarea)
+{
+    if (stage_idx <= 0 || in_subarea || lvl->area_type == AREA_UNDERWATER) return;
+    for (int k = 0; k < lvl->num_pipes; k++) {
+        int col = lvl->pipe_col[k];
+        if (lvl->warp_col >= 0 && col >= lvl->warp_col) continue;
+        int wx = col * 16 + 8;
+        int wy = (int)lvl->pipe_row[k] * 16 + 32;
+        add_entity_sub(mgr, ENT_PIRANHA, 0, wx, wy, 0, 0, 0);
     }
 }
 
@@ -187,7 +206,7 @@ void nes_entities_spawn_powerup(nes_entity_mgr_t *mgr, int col, int row, int pow
     else if (power_kind == 3) { type = ENT_STAR;       vx = 0x00C0; }
     else if (power_kind == 4) { type = ENT_1UP;        vx = 0x00A0; }
     nes_entity_t *e = add_entity_sub(mgr, type, 0, wx, wy, vx, 0, 1);
-    if (e) e->emerge = 16;
+    if (e) e->emerge = 32;
 }
 
 void nes_entities_spawn_vine(nes_entity_mgr_t *mgr, int col, int row)
@@ -351,14 +370,10 @@ void nes_entities_update(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
             if (e->type == ENT_GOOMBA) continue;
         }
 
-        /* Smooth 16 px emergence from bumped ?-block */
+        /* Smooth 16 px emergence from bumped block (0.5 px/frame * 32 = 16 px, or 48*0.5 = 24 px vine) */
         if (e->emerge > 0) {
             e->emerge--;
-            if (e->type == ENT_VINE) {
-                e->pos_y -= 0x0080;
-            } else {
-                e->pos_y -= 0x0100;
-            }
+            e->pos_y -= 0x0080;
             continue;
         }
 
@@ -858,6 +873,16 @@ void nes_entities_update(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
     (void)coins;
 }
 
+static inline void emit_oam(nes_ppu_t *ppu, int *oam_idx, int sx, int sy,
+                            uint8_t tile, uint8_t attr)
+{
+    if (*oam_idx >= 64) return;
+    if (sx < 0 || sx >= NES_SCREEN_W || sy < 0 || sy >= NES_SCREEN_H) return;
+    ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){
+        .y = (uint8_t)sy, .tile = tile, .attr = attr, .x = (uint8_t)sx
+    };
+}
+
 static void emit_2x2(nes_ppu_t *ppu, int *oam_idx, int sx, int sy,
                      uint8_t t0, uint8_t t1, uint8_t t2, uint8_t t3, uint8_t attr)
 {
@@ -870,10 +895,25 @@ static void emit_2x2(nes_ppu_t *ppu, int *oam_idx, int sx, int sy,
         uint8_t tmp = tl; tl = bl; bl = tmp;
         tmp = tr; tr = br; br = tmp;
     }
-    ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy,       .tile = tl, .attr = attr, .x = (uint8_t)sx };
-    ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy,       .tile = tr, .attr = attr, .x = (uint8_t)(sx + 8) };
-    ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)(sy + 8), .tile = bl, .attr = attr, .x = (uint8_t)sx };
-    ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)(sy + 8), .tile = br, .attr = attr, .x = (uint8_t)(sx + 8) };
+    emit_oam(ppu, oam_idx, sx,     sy,     tl, attr);
+    emit_oam(ppu, oam_idx, sx + 8, sy,     tr, attr);
+    emit_oam(ppu, oam_idx, sx,     sy + 8, bl, attr);
+    emit_oam(ppu, oam_idx, sx + 8, sy + 8, br, attr);
+}
+
+static void emit_2x2_sym(nes_ppu_t *ppu, int *oam_idx, int sx, int sy,
+                         uint8_t top_t, uint8_t bot_t, uint8_t attr)
+{
+    if (*oam_idx + 4 > 64) return;
+    uint8_t tl = top_t, tr = top_t, bl = bot_t, br = bot_t;
+    if (attr & NES_OAM_FLIP_V) {
+        uint8_t tmp = tl; tl = bl; bl = tmp;
+        tmp = tr; tr = br; br = tmp;
+    }
+    emit_oam(ppu, oam_idx, sx,     sy,     tl, attr & (uint8_t)~NES_OAM_FLIP_H);
+    emit_oam(ppu, oam_idx, sx + 8, sy,     tr, attr | NES_OAM_FLIP_H);
+    emit_oam(ppu, oam_idx, sx,     sy + 8, bl, attr & (uint8_t)~NES_OAM_FLIP_H);
+    emit_oam(ppu, oam_idx, sx + 8, sy + 8, br, attr | NES_OAM_FLIP_H);
 }
 
 void nes_entities_render(const nes_entity_mgr_t *mgr, nes_ppu_t *ppu,
@@ -885,7 +925,7 @@ void nes_entities_render(const nes_entity_mgr_t *mgr, nes_ppu_t *ppu,
 
         int sx = (e->pos_x >> 8) - cam_x;
         int sy = e->pos_y >> 8;
-        if (sx < -32 || sx >= NES_SCREEN_W || sy < -16 || sy >= NES_SCREEN_H) continue;
+        if (sx < -48 || sx >= NES_SCREEN_W || sy < -32 || sy >= NES_SCREEN_H) continue;
 
         uint8_t walk = (uint8_t)((frame >> 3) & 1);
         uint8_t behind = (e->emerge > 0) ? NES_OAM_BEHIND_BG : 0;
@@ -893,104 +933,101 @@ void nes_entities_render(const nes_entity_mgr_t *mgr, nes_ppu_t *ppu,
 
         if (e->type == ENT_GOOMBA) {
             if (e->squished) {
-                ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)(sy + 8), .tile = 0xEF, .attr = 3, .x = (uint8_t)sx };
-                ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)(sy + 8), .tile = 0xEF, .attr = 3 | NES_OAM_FLIP_H, .x = (uint8_t)(sx + 8) };
+                emit_oam(ppu, oam_idx, sx,     sy + 8, 0xEF, 3);
+                emit_oam(ppu, oam_idx, sx + 8, sy + 8, 0xEF, 3 | NES_OAM_FLIP_H);
             } else {
                 emit_2x2(ppu, oam_idx, sx, sy, 0x70, 0x71, 0x72, 0x73, 3 | (walk ? NES_OAM_FLIP_H : 0) | vflip);
             }
         } else if (e->type == ENT_KOOPA || e->type == ENT_KOOPA_RED || e->type == ENT_PARATROOPA) {
-            uint8_t pal = (e->type == ENT_KOOPA_RED || (e->type == ENT_PARATROOPA && e->subtype == 0x0F)) ? 1 : 2;
-            uint8_t flip = (e->vel_x > 0) ? NES_OAM_FLIP_H : 0;
-            uint8_t head = walk ? 0xA0 : 0xA5;
-            uint8_t t0   = walk ? 0xA1 : 0xA6;
-            uint8_t t1   = walk ? 0xA2 : 0xA7;
-            uint8_t b0   = walk ? 0xA3 : 0xA8;
-            uint8_t b1   = walk ? 0xA4 : 0xA9;
-            if (*oam_idx + 6 <= 64) {
-                ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)(sy - 8), .tile = head, .attr = pal | flip | vflip, .x = (uint8_t)(flip ? sx + 8 : sx) };
-                if (e->type == ENT_PARATROOPA) {
-                    uint8_t wt = walk ? 0x69 : 0x6B;
-                    ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)(sy - 8), .tile = wt, .attr = pal | flip | vflip, .x = (uint8_t)(flip ? sx : sx + 8) };
+            /* Overworld/UG Palettes: Pal 1 = Green (1A 30 27), Pal 2 = Red (16 30 27) */
+            uint8_t pal = (e->type == ENT_KOOPA_RED || (e->type == ENT_PARATROOPA && e->subtype == 0x0F)) ? 2 : 1;
+            if (e->flipped) {
+                emit_2x2_sym(ppu, oam_idx, sx, sy, 0x6E, 0x6F, pal | NES_OAM_FLIP_V);
+            } else {
+                /* CHR-ROM Koopa sprites face RIGHT; H-flip when moving left (vel_x <= 0) */
+                uint8_t flip = (e->vel_x <= 0) ? NES_OAM_FLIP_H : 0;
+                uint8_t head = walk ? 0xA0 : 0xA5;
+                uint8_t wing = walk ? 0x6B : 0x69;
+                uint8_t m_l  = (e->type == ENT_PARATROOPA) ? (walk ? 0x6C : 0x6A) : (walk ? 0xA1 : 0xA6);
+                uint8_t m_r  = walk ? 0xA2 : 0xA7;
+                uint8_t b_l  = walk ? 0xA3 : 0xA8;
+                uint8_t b_r  = walk ? 0xA4 : 0xA9;
+                if (*oam_idx + 6 <= 64) {
+                    emit_oam(ppu, oam_idx, flip ? sx : sx + 8, sy - 8, head, pal | flip);
+                    if (e->type == ENT_PARATROOPA) {
+                        emit_oam(ppu, oam_idx, flip ? sx + 8 : sx, sy - 8, wing, pal | flip);
+                    }
+                    emit_2x2(ppu, oam_idx, sx, sy, m_l, m_r, b_l, b_r, pal | flip);
                 }
-                emit_2x2(ppu, oam_idx, sx, sy, t0, t1, b0, b1, pal | flip | vflip);
             }
         } else if (e->type == ENT_BUZZY) {
-            uint8_t flip = (e->vel_x > 0) ? NES_OAM_FLIP_H : 0;
+            uint8_t flip = (e->vel_x <= 0) ? NES_OAM_FLIP_H : 0;
             if (walk) emit_2x2(ppu, oam_idx, sx, sy, 0xAE, 0xAF, 0xB0, 0xB1, 3 | flip | vflip);
             else      emit_2x2(ppu, oam_idx, sx, sy, 0xAA, 0xAB, 0xAC, 0xAD, 3 | flip | vflip);
         } else if (e->type == ENT_SHELL) {
-            uint8_t pal = (e->subtype == 1) ? 1 : (e->subtype == 2 ? 3 : 2);
+            uint8_t pal = (e->subtype == 1) ? 2 : (e->subtype == 2 ? 3 : 1);
             uint8_t waking = (e->vel_x == 0 && e->timer > 180 && ((frame >> 2) & 1)) ? 1 : 0;
             uint8_t bt = waking ? 0x6D : 0x6F;
-            emit_2x2(ppu, oam_idx, sx, sy, 0x6E, 0x6E, bt, bt, pal | vflip);
-            if (*oam_idx >= 2) {
-                ppu->oam[*oam_idx - 3].attr |= NES_OAM_FLIP_H;
-                ppu->oam[*oam_idx - 1].attr |= NES_OAM_FLIP_H;
-            }
+            emit_2x2_sym(ppu, oam_idx, sx, sy, 0x6E, bt, pal | vflip);
         } else if (e->type == ENT_SPINY_EGG) {
-            emit_2x2(ppu, oam_idx, sx, sy, 0x8E, 0x8F, 0x94, 0x95, 1 | (walk ? NES_OAM_FLIP_H : 0));
+            emit_2x2(ppu, oam_idx, sx, sy, 0x8E, 0x8F, 0x94, 0x95, 2 | (walk ? NES_OAM_FLIP_H : 0));
         } else if (e->type == ENT_SPINY) {
-            uint8_t flip = (e->vel_x > 0) ? NES_OAM_FLIP_H : 0;
-            if (walk) emit_2x2(ppu, oam_idx, sx, sy, 0x9A, 0x9B, 0x9C, 0x9D, 1 | flip | vflip);
-            else      emit_2x2(ppu, oam_idx, sx, sy, 0x96, 0x97, 0x98, 0x99, 1 | flip | vflip);
+            uint8_t flip = (e->vel_x <= 0) ? NES_OAM_FLIP_H : 0;
+            if (walk) emit_2x2(ppu, oam_idx, sx, sy, 0x9A, 0x9B, 0x9C, 0x9D, 2 | flip | vflip);
+            else      emit_2x2(ppu, oam_idx, sx, sy, 0x96, 0x97, 0x98, 0x99, 2 | flip | vflip);
         } else if (e->type == ENT_BLOOPER) {
-            if (walk) emit_2x2(ppu, oam_idx, sx, sy, 0xDC, 0xDC, 0xDF, 0xDF, 3 | vflip);
-            else      emit_2x2(ppu, oam_idx, sx, sy, 0xDC, 0xDC, 0xDD, 0xDD, 3 | vflip);
-            if (*oam_idx >= 2) {
-                ppu->oam[*oam_idx - 3].attr |= NES_OAM_FLIP_H;
-                ppu->oam[*oam_idx - 1].attr |= NES_OAM_FLIP_H;
-            }
+            uint8_t bt = walk ? 0xDF : 0xDD;
+            emit_2x2_sym(ppu, oam_idx, sx, sy, 0xDC, bt, 3 | vflip);
         } else if (e->type == ENT_CHEEP) {
-            uint8_t flip = (e->vel_x > 0) ? NES_OAM_FLIP_H : 0;
-            uint8_t pal  = (e->subtype == 0x0B) ? 3 : 1;
+            uint8_t flip = (e->vel_x <= 0) ? NES_OAM_FLIP_H : 0;
+            uint8_t pal  = (e->subtype == 0x0B) ? 1 : 2;
             if (walk) emit_2x2(ppu, oam_idx, sx, sy, 0xB6, 0xB3, 0xB7, 0xB5, pal | flip | vflip);
             else      emit_2x2(ppu, oam_idx, sx, sy, 0xB2, 0xB3, 0xB4, 0xB5, pal | flip | vflip);
         } else if (e->type == ENT_LAKITU) {
             if (*oam_idx + 6 <= 64) {
-                ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)(sy - 8), .tile = 0xB9, .attr = 2 | vflip, .x = (uint8_t)sx };
-                ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)(sy - 8), .tile = 0xB8, .attr = 2 | vflip, .x = (uint8_t)(sx + 8) };
-                emit_2x2(ppu, oam_idx, sx, sy, 0xBB, 0xBA, 0xBC, 0xBC, 2 | vflip);
-                ppu->oam[*oam_idx - 1].attr |= NES_OAM_FLIP_H;
+                emit_oam(ppu, oam_idx, sx,     sy - 8, 0xB9, 1 | vflip);
+                emit_oam(ppu, oam_idx, sx + 8, sy - 8, 0xB8, 1 | vflip);
+                emit_oam(ppu, oam_idx, sx,     sy,     0xBB, 1 | vflip);
+                emit_oam(ppu, oam_idx, sx + 8, sy,     0xBA, 1 | vflip);
+                emit_oam(ppu, oam_idx, sx,     sy + 8, 0xBC, 1 | vflip);
+                emit_oam(ppu, oam_idx, sx + 8, sy + 8, 0xBC, 1 | NES_OAM_FLIP_H | vflip);
             }
         } else if (e->type == ENT_HAMMER_BRO) {
             if (*oam_idx + 6 <= 64) {
-                ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)(sy - 8), .tile = 0x7A, .attr = 2 | vflip, .x = (uint8_t)sx };
-                ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)(sy - 8), .tile = 0x7B, .attr = 2 | vflip, .x = (uint8_t)(sx + 8) };
-                emit_2x2(ppu, oam_idx, sx, sy, 0xDA, 0xDB, 0xD8, 0xD8, 2 | vflip);
+                emit_oam(ppu, oam_idx, sx,     sy - 8, 0x7A, 1 | vflip);
+                emit_oam(ppu, oam_idx, sx + 8, sy - 8, 0x7B, 1 | vflip);
+                emit_2x2(ppu, oam_idx, sx, sy, 0xDA, 0xDB, 0xD8, 0xD8, 1 | vflip);
             }
         } else if (e->type == ENT_PIRANHA) {
-            uint8_t t_open = walk ? 0xE5 : 0xE5;
-            uint8_t t_stem = walk ? 0xE6 : 0xEB;
-            emit_2x2(ppu, oam_idx, sx, sy, t_open, t_open, t_stem, t_stem, 2 | NES_OAM_BEHIND_BG | vflip);
-            if (*oam_idx >= 2) {
-                ppu->oam[*oam_idx - 3].attr |= NES_OAM_FLIP_H;
-                ppu->oam[*oam_idx - 1].attr |= NES_OAM_FLIP_H;
+            uint8_t t0 = walk ? 0xEC : 0xE5;
+            uint8_t t1 = walk ? 0xED : 0xE6;
+            uint8_t t2 = walk ? 0xEE : 0xEB;
+            if (*oam_idx + 6 <= 64) {
+                emit_oam(ppu, oam_idx, sx,     sy,      t0, 1 | NES_OAM_BEHIND_BG | vflip);
+                emit_oam(ppu, oam_idx, sx + 8, sy,      t0, 1 | NES_OAM_FLIP_H | NES_OAM_BEHIND_BG | vflip);
+                emit_oam(ppu, oam_idx, sx,     sy + 8,  t1, 1 | NES_OAM_BEHIND_BG | vflip);
+                emit_oam(ppu, oam_idx, sx + 8, sy + 8,  t1, 1 | NES_OAM_FLIP_H | NES_OAM_BEHIND_BG | vflip);
+                emit_oam(ppu, oam_idx, sx,     sy + 16, t2, 1 | NES_OAM_BEHIND_BG | vflip);
+                emit_oam(ppu, oam_idx, sx + 8, sy + 16, t2, 1 | NES_OAM_FLIP_H | NES_OAM_BEHIND_BG | vflip);
             }
         } else if (e->type == ENT_BULLET) {
-            uint8_t flip = (e->vel_x > 0) ? NES_OAM_FLIP_H : 0;
-            emit_2x2(ppu, oam_idx, sx, sy, 0xE7, 0xE8, 0xE7, 0xE8, 3 | flip | vflip);
-            if (*oam_idx >= 2) {
-                ppu->oam[*oam_idx - 2].attr |= NES_OAM_FLIP_V;
-                ppu->oam[*oam_idx - 1].attr |= NES_OAM_FLIP_V;
-            }
+            uint8_t flip = (e->vel_x <= 0) ? NES_OAM_FLIP_H : 0;
+            emit_2x2(ppu, oam_idx, sx, sy, 0xE7, 0xE8, 0xE9, 0xEA, 3 | flip | vflip);
         } else if (e->type == ENT_PODOBOO) {
-            ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = 0x64, .attr = 1 | (e->vel_y > 0 ? NES_OAM_FLIP_V : 0), .x = (uint8_t)sx };
+            emit_oam(ppu, oam_idx, sx, sy, 0x64, 2 | (e->vel_y > 0 ? NES_OAM_FLIP_V : 0));
         } else if (e->type == ENT_PLATFORM) {
             int n_tiles = (e->subtype == 0x2B || e->subtype == 0x2C) ? 4 : 6;
             for (int k = 0; k < n_tiles && *oam_idx < 64; k++) {
-                ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = 0x5B, .attr = 1, .x = (uint8_t)(sx + k * 8) };
+                emit_oam(ppu, oam_idx, sx + k * 8, sy, 0x5B, 2);
             }
         } else if (e->type == ENT_SPRING) {
             uint8_t st = e->squished ? 0x51 : 0x50;
-            ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = st, .attr = 1, .x = (uint8_t)sx };
+            emit_oam(ppu, oam_idx, sx, sy, st, 2);
         } else if (e->type == ENT_TOAD_PEACH) {
-            uint8_t pal = e->subtype ? 1 : 2;
             if (*oam_idx + 6 <= 64) {
-                ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)(sy - 8), .tile = 0xCD, .attr = pal, .x = (uint8_t)sx };
-                ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)(sy - 8), .tile = 0xCD, .attr = pal | NES_OAM_FLIP_H, .x = (uint8_t)(sx + 8) };
-                emit_2x2(ppu, oam_idx, sx, sy, 0xCE, 0xCE, 0xCF, 0xCF, pal);
-                ppu->oam[*oam_idx - 3].attr |= NES_OAM_FLIP_H;
-                ppu->oam[*oam_idx - 1].attr |= NES_OAM_FLIP_H;
+                emit_oam(ppu, oam_idx, sx,     sy - 8, 0xCD, 2);
+                emit_oam(ppu, oam_idx, sx + 8, sy - 8, 0xCD, 2 | NES_OAM_FLIP_H);
+                emit_2x2_sym(ppu, oam_idx, sx, sy, 0xCE, 0xCF, 2);
             }
         } else if (e->type == ENT_FIREBAR) {
             int dir = (e->subtype == 0x1D || e->subtype == 0x1E) ? -1 : 1;
@@ -1000,71 +1037,61 @@ void nes_entities_render(const nes_entity_mgr_t *mgr, nes_ppu_t *ppu,
             for (int k = 0; k < balls && *oam_idx < 64; k++) {
                 int fx = sx + (s_sin16[(angle + 4) & 15] * k * 6) / 16;
                 int fy = sy + (s_sin16[angle] * k * 6) / 16;
-                if (fx >= 0 && fx < NES_SCREEN_W && fy >= 0 && fy < NES_SCREEN_H) {
-                    ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)fy, .tile = 0x64, .attr = 1, .x = (uint8_t)fx };
-                }
+                emit_oam(ppu, oam_idx, fx, fy, 0x64, 2);
             }
         } else if (e->type == ENT_SCORE_POPUP) {
             static const uint8_t s_pop_l[11] = { 0xFD, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA };
             uint8_t tl = s_pop_l[e->subtype < 11 ? e->subtype : 1];
             uint8_t tr = (e->subtype == 0) ? 0xFE : 0xFB;
             if (*oam_idx + 3 <= 64) {
-                ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = tl, .attr = 2, .x = (uint8_t)sx };
-                ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = tr, .attr = 2, .x = (uint8_t)(sx + 8) };
+                emit_oam(ppu, oam_idx, sx,     sy, tl, 1);
+                emit_oam(ppu, oam_idx, sx + 8, sy, tr, 1);
                 if (e->subtype >= 6) {
-                    ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = 0xFB, .attr = 2, .x = (uint8_t)(sx + 16) };
+                    emit_oam(ppu, oam_idx, sx + 12, sy, 0xFB, 1);
                 }
             }
         } else if (e->type == ENT_STAR) {
-            uint8_t spal = (uint8_t)(1 + ((frame >> 1) & 1));
-            emit_2x2(ppu, oam_idx, sx, sy, 0x8D, 0x8D, 0xE4, 0xE4, spal | behind);
-            if (*oam_idx >= 2) {
-                ppu->oam[*oam_idx - 3].attr |= NES_OAM_FLIP_H;
-                ppu->oam[*oam_idx - 1].attr |= NES_OAM_FLIP_H;
-            }
+            uint8_t spal = (uint8_t)((frame >> 1) & 3u);
+            emit_2x2_sym(ppu, oam_idx, sx, sy, 0x8D, 0xE4, spal | behind);
         } else if (e->type == ENT_VINE) {
             int segs = 4;
             for (int k = 0; k < segs && *oam_idx + 2 <= 64; k++) {
                 int vy = sy - k * 16;
-                if (vy >= 32 && vy < NES_SCREEN_H) {
-                    ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)vy, .tile = 0xE0, .attr = 2 | NES_OAM_BEHIND_BG, .x = (uint8_t)sx };
-                    ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)(vy + 8), .tile = 0xE1, .attr = 2 | NES_OAM_BEHIND_BG, .x = (uint8_t)sx };
+                if (vy >= 32) {
+                    emit_oam(ppu, oam_idx, sx, vy,     0xE0, 1 | NES_OAM_BEHIND_BG);
+                    emit_oam(ppu, oam_idx, sx, vy + 8, 0xE1, 1 | NES_OAM_BEHIND_BG);
                 }
             }
         } else if (e->type == ENT_BOWSER) {
             if (*oam_idx + 16 <= 64) {
-                emit_2x2(ppu, oam_idx, sx,      sy,      0xC0, 0xC1, 0xC2, 0xC3, 2 | vflip);
-                emit_2x2(ppu, oam_idx, sx + 16, sy,      0xC4, 0xC5, 0xC6, 0xC7, 2 | vflip);
-                emit_2x2(ppu, oam_idx, sx,      sy + 16, 0xC8, 0xC9, 0xCA, 0xCB, 2 | vflip);
-                emit_2x2(ppu, oam_idx, sx + 16, sy + 16, 0xCC, 0xC5, walk ? 0xF0 : 0xF2, walk ? 0xF1 : 0xF3, 2 | vflip);
+                emit_2x2(ppu, oam_idx, sx,      sy,      0xC0, 0xC1, 0xC2, 0xC3, 1 | vflip);
+                emit_2x2(ppu, oam_idx, sx + 16, sy,      0xC4, 0xC5, 0xC6, 0xC7, 1 | vflip);
+                emit_2x2(ppu, oam_idx, sx,      sy + 16, 0xC8, 0xC9, 0xCA, 0xCB, 1 | vflip);
+                emit_2x2(ppu, oam_idx, sx + 16, sy + 16, 0xCC, 0xC5, walk ? 0xF0 : 0xF2, walk ? 0xF1 : 0xF3, 1 | vflip);
             }
         } else if (e->type == ENT_MUSHROOM) {
-            emit_2x2(ppu, oam_idx, sx, sy, 0x76, 0x77, 0x78, 0x79, 1 | behind);
-        } else if (e->type == ENT_1UP) {
             emit_2x2(ppu, oam_idx, sx, sy, 0x76, 0x77, 0x78, 0x79, 2 | behind);
+        } else if (e->type == ENT_1UP) {
+            emit_2x2(ppu, oam_idx, sx, sy, 0x76, 0x77, 0x78, 0x79, 1 | behind);
         } else if (e->type == ENT_HAMMER) {
             uint8_t ht = ((frame >> 2) & 1) ? 0xD4 : 0xD5;
-            ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = ht, .attr = 1, .x = (uint8_t)sx };
+            emit_oam(ppu, oam_idx, sx, sy, ht, 2);
         } else if (e->type == ENT_BOWSER_FIRE) {
             uint8_t bf = ((frame >> 2) & 1) ? 0xF4 : 0xF5;
-            ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = bf, .attr = 1, .x = (uint8_t)sx };
-            ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = bf, .attr = 1 | NES_OAM_FLIP_V, .x = (uint8_t)(sx + 8) };
+            emit_oam(ppu, oam_idx, sx,     sy, bf, 2);
+            emit_oam(ppu, oam_idx, sx + 8, sy, bf, 2 | NES_OAM_FLIP_V);
         } else if (e->type == ENT_FIREFLOWER) {
-            uint8_t fpal = (uint8_t)(1 + ((frame >> 2) & 1));
-            emit_2x2(ppu, oam_idx, sx, sy, 0xD6, 0xD6, 0xD9, 0xD9, fpal | behind);
-            if (*oam_idx >= 2) {
-                ppu->oam[*oam_idx - 3].attr |= NES_OAM_FLIP_H;
-                ppu->oam[*oam_idx - 1].attr |= NES_OAM_FLIP_H;
-            }
+            uint8_t fpal = (uint8_t)((frame >> 1) & 3u);
+            emit_2x2_sym(ppu, oam_idx, sx, sy, 0xD6, 0xD9, fpal | behind);
         } else if (e->type == ENT_FIREBALL) {
             uint8_t ft = ((frame >> 1) & 1) ? 0x64 : 0x65;
-            ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = ft, .attr = 1, .x = (uint8_t)sx };
+            emit_oam(ppu, oam_idx, sx, sy, ft, 2);
         } else if (e->type == ENT_COIN_POP) {
             uint8_t ct = (uint8_t)(0x60 + ((frame >> 1) & 3u));
-            ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = ct, .attr = 1, .x = (uint8_t)(sx + 4) };
+            emit_oam(ppu, oam_idx, sx + 4, sy, ct, 2);
         } else if (e->type == ENT_BRICK_DEBRIS) {
             uint8_t rot = ((frame >> 2) & 1) ? NES_OAM_FLIP_H : 0;
-            ppu->oam[(*oam_idx)++] = (nes_oam_entry_t){ .y = (uint8_t)sy, .tile = 0x84, .attr = 1 | rot, .x = (uint8_t)sx };
+            emit_oam(ppu, oam_idx, sx, sy, 0x84, 3 | rot);
         }
     }
 }

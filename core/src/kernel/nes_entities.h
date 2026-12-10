@@ -93,6 +93,10 @@ typedef struct {
 void nes_entities_init_stage(nes_entity_mgr_t *mgr, const uint8_t *enemy_data,
                              nes_area_type_t area_type);
 
+/* Spawns Piranha Plants inside vertical pipes (ROM $98F2, skipped in 1-1, subareas, water, warp). */
+void nes_entities_spawn_pipe_piranhas(nes_entity_mgr_t *mgr, const nes_level_t *lvl,
+                                      int stage_idx, int in_subarea);
+
 /* Spawns a Coin (0), Super Mushroom (1), Fire Flower (2), or Star (3) at (col, row). */
 void nes_entities_spawn_powerup(nes_entity_mgr_t *mgr, int col, int row, int power_kind);
 

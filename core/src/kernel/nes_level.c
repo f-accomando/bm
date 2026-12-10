@@ -34,9 +34,10 @@ static void apply_terrain_col(nes_level_t *lvl, int col, uint8_t terrain_ctrl,
 {
     uint8_t ceil_mask  = smb_terrain_list[terrain_ctrl & 0x0F][0];
     uint8_t floor_mask = smb_terrain_list[terrain_ctrl & 0x0F][1];
-    uint8_t ceil_mt  = (area_type == AREA_OVERWORLD) ? MT_SMB_GROUND : MT_SMB_UG_BRICK;
+    uint8_t ceil_mt  = (area_type == AREA_OVERWORLD) ? MT_SMB_GROUND :
+                       (area_type == AREA_UNDERWATER) ? MT_SMB_UG_FLOOR : MT_SMB_UG_BRICK;
     uint8_t floor_mt = (area_type == AREA_UNDERWATER) ? MT_SMB_UG_FLOOR :
-                       (area_type == AREA_OVERWORLD)  ? MT_SMB_GROUND : MT_SMB_UG_BRICK;
+                       (area_type == AREA_CASTLE)     ? MT_SMB_UG_BRICK : MT_SMB_GROUND;
 
     for (int r = 0; r < 8; r++) {
         if (ceil_mask & (1u << r)) {
@@ -89,23 +90,30 @@ static void draw_pipe(nes_level_t *lvl, int col, int top_row, int height, uint8_
         put_mt(lvl, col,     top_row + r, MT_SMB_PIPE_SHAFT_L, META_NONE);
         put_mt(lvl, col + 1, top_row + r, MT_SMB_PIPE_SHAFT_R, META_NONE);
     }
+    if (lvl->num_pipes < 16) {
+        lvl->pipe_col[lvl->num_pipes] = (uint8_t)col;
+        lvl->pipe_row[lvl->num_pipes] = (uint8_t)top_row;
+        lvl->num_pipes++;
+    }
 }
 
-static void draw_reverse_l_pipe(nes_level_t *lvl, int col)
+static void draw_reverse_l_pipe_at(nes_level_t *lvl, int col, int top_row)
 {
-    /* Authentic 4-col Reverse-L intro pipe ($9904) leading into 1-2 / 2-2 */
-    for (int r = 1; r < 9; r++) {
+    /* Authentic 4-col Reverse-L pipe ($989F..$98DA) leading into 1-2 / 2-2 or out at end of underground */
+    if (top_row < 1) top_row = 1;
+    if (top_row > 10) top_row = 10;
+    for (int r = 0; r < top_row; r++) {
         put_mt(lvl, col + 2, r, MT_SMB_PIPE_SHAFT_L, META_NONE);
         put_mt(lvl, col + 3, r, MT_SMB_PIPE_SHAFT_R, META_NONE);
     }
-    put_mt(lvl, col,     9,  MT_SMB_SIDE_PIPE_L, META_PIPE_ENTER);
-    put_mt(lvl, col + 1, 9,  MT_SMB_LPIPE_TOP_L, META_NONE);
-    put_mt(lvl, col + 2, 9,  MT_SMB_LPIPE_TOP_R, META_NONE);
-    put_mt(lvl, col + 3, 9,  MT_SMB_PIPE_SHAFT_R, META_NONE);
-    put_mt(lvl, col,     10, MT_SMB_LPIPE_BOT_L, META_PIPE_ENTER);
-    put_mt(lvl, col + 1, 10, MT_SMB_LPIPE_BOT_R, META_NONE);
-    put_mt(lvl, col + 2, 10, MT_SMB_PIPE_SHAFT_L, META_NONE);
-    put_mt(lvl, col + 3, 10, MT_SMB_PIPE_SHAFT_R, META_NONE);
+    put_mt(lvl, col,     top_row,     MT_SMB_SIDE_PIPE_L, META_PIPE_ENTER);
+    put_mt(lvl, col + 1, top_row,     MT_SMB_SIDE_PIPE_R, META_NONE);
+    put_mt(lvl, col + 2, top_row,     MT_SMB_LPIPE_TOP_L, META_NONE);
+    put_mt(lvl, col + 3, top_row,     MT_SMB_PIPE_SHAFT_R, META_NONE);
+    put_mt(lvl, col,     top_row + 1, MT_SMB_LPIPE_TOP_R, META_PIPE_ENTER);
+    put_mt(lvl, col + 1, top_row + 1, MT_SMB_LPIPE_BOT_L, META_NONE);
+    put_mt(lvl, col + 2, top_row + 1, MT_SMB_LPIPE_BOT_R, META_NONE);
+    put_mt(lvl, col + 3, top_row + 1, MT_SMB_PIPE_SHAFT_R, META_NONE);
 }
 
 static void draw_castle(nes_level_t *lvl, int col, int tall_top_row)
@@ -229,28 +237,26 @@ void nes_level_decode_area(nes_level_t *lvl, const uint8_t *area_data,
                 put_mt(lvl, col, y, MT_SMB_EMPTY, META_HIDDEN_COIN);
             } else if (obj == 0x03) {
                 put_mt(lvl, col, y, MT_SMB_EMPTY, META_HIDDEN_1UP);
-            } else if (obj == 0x04) {
-                uint8_t bmt = (area_type == AREA_OVERWORLD) ? MT_SMB_BRICK : MT_SMB_UG_BRICK;
-                put_mt(lvl, col, y, bmt, META_BRICK_VINE);
-            } else if (obj >= 0x05 && obj <= 0x08) {
-                static const uint8_t brick_tags[4] = {
-                    META_BRICK_MUSH, META_BRICK_STAR,
+            } else if (obj >= 0x04 && obj <= 0x08) {
+                /* Authentic ROM SmallObject table ($BDED / $9B00): 4=Mush, 5=Vine, 6=Star, 7=10-Coin, 8=1-Up */
+                static const uint8_t brick_tags[5] = {
+                    META_BRICK_MUSH, META_BRICK_VINE, META_BRICK_STAR,
                     META_BRICK_10COIN, META_BRICK_1UP
                 };
                 uint8_t bmt = (area_type == AREA_OVERWORLD) ? MT_SMB_BRICK : MT_SMB_UG_BRICK;
-                put_mt(lvl, col, y, bmt, brick_tags[obj - 0x05]);
+                put_mt(lvl, col, y, bmt, brick_tags[obj - 0x04]);
             } else if (obj == 0x09) {
                 put_mt(lvl, col,     y,     MT_SMB_SIDE_PIPE_L, META_PIPE_ENTER);
-                put_mt(lvl, col + 1, y,     MT_SMB_SIDE_PIPE_R, META_PIPE_ENTER);
-                put_mt(lvl, col,     y + 1, MT_SMB_LPIPE_BOT_L, META_PIPE_ENTER);
-                put_mt(lvl, col + 1, y + 1, MT_SMB_LPIPE_BOT_R, META_PIPE_ENTER);
+                put_mt(lvl, col + 1, y,     MT_SMB_SIDE_PIPE_R, META_NONE);
+                put_mt(lvl, col,     y + 1, MT_SMB_LPIPE_TOP_R, META_PIPE_ENTER);
+                put_mt(lvl, col + 1, y + 1, MT_SMB_LPIPE_BOT_L, META_NONE);
             } else if (obj == 0x0A) {
                 put_mt(lvl, col, y, MT_SMB_USED_BLOCK, META_NONE);
             } else if (obj == 0x0B) {
                 put_mt(lvl, col, y,     MT_SMB_SPRING_T, META_SPRING);
                 put_mt(lvl, col, y + 1, MT_SMB_SPRING_B, META_SPRING);
             } else if (obj == 0x0C) {
-                draw_reverse_l_pipe(lvl, col);
+                draw_reverse_l_pipe_at(lvl, col, 9);
             } else if ((obj & 0xF0) == 0x10) {
                 /* AreaStyle-dependent platform / cannon ($95C0) */
                 int len = (obj & 0x0F) + 1;
@@ -321,9 +327,9 @@ void nes_level_decode_area(nes_level_t *lvl, const uint8_t *area_data,
             int len = (obj & 0x0F) + 1;
             uint8_t sub = obj & 0xF0;
             if (sub == 0x00) {
-                /* Pit / hole in floor (clear bush/lava rows 10..12) */
+                /* Pit / hole in floor (clear rows 8..12 including elevated floor blocks) */
                 for (int i = 0; i < len; i++) {
-                    for (int r = 10; r < NES_LEVEL_ROWS; r++) put_mt(lvl, col + i, r, MT_SMB_EMPTY, META_NONE);
+                    for (int r = 8; r < NES_LEVEL_ROWS; r++) put_mt(lvl, col + i, r, MT_SMB_EMPTY, META_NONE);
                 }
             } else if (sub == 0x10) {
                 /* Horizontal balance lift rope */
@@ -347,11 +353,11 @@ void nes_level_decode_area(nes_level_t *lvl, const uint8_t *area_data,
             }
         } else if (y == 13) {
             if (obj == 0x40) {
-                draw_reverse_l_pipe(lvl, col);
+                draw_reverse_l_pipe_at(lvl, col, 9);
             } else if (obj == 0x41) {
                 lvl->flag_col = col;
-                put_mt(lvl, col, 1, MT_SMB_FLAGPOLE_TOP, META_FLAGPOLE);
-                for (int r = 2; r <= 9; r++) put_mt(lvl, col, r, MT_SMB_FLAGPOLE_SHAFT, META_FLAGPOLE);
+                put_mt(lvl, col, 0, MT_SMB_FLAGPOLE_TOP, META_FLAGPOLE);
+                for (int r = 1; r <= 9; r++) put_mt(lvl, col, r, MT_SMB_FLAGPOLE_SHAFT, META_FLAGPOLE);
                 put_mt(lvl, col, 10, MT_SMB_SOLID_BLOCK, META_NONE);
             } else if (obj == 0x42) {
                 lvl->axe_col = col;
@@ -387,9 +393,10 @@ void nes_level_decode_area(nes_level_t *lvl, const uint8_t *area_data,
             } else if (sub == 0x20) {
                 draw_castle(lvl, col, obj & 0x0F);
             } else if (sub == 0x40) {
-                int h = (obj & 0x07) + 1;
-                if (h < 2) h = 2;
-                draw_pipe(lvl, col, 11 - h, h, 1);
+                int top_row = (obj & 0x0F) - 1;
+                if (top_row < 1) top_row = 1;
+                if (top_row > 10) top_row = 10;
+                draw_reverse_l_pipe_at(lvl, col, top_row);
             }
         }
     }
