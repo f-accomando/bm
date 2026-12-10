@@ -16,6 +16,8 @@
 #include "menu_ui.h"
 #include "nes_ppu.h"
 #include "nes_cover.h"
+#include "sotn_game.h"
+#include "sotn_cover.h"
 #include "pointer.h"
 #include "bm/bm.h"
 #include "input.h"
@@ -543,30 +545,43 @@ static void draw(int sel, int top, int rows)
  * Games and Dev `idx` gets what the tab shows: a cartridge index, or -1 - n
  * for tool n. */
 #define IDX_NESPPU (-100)
+#define IDX_SOTN   (-101)
+
+static const g16_sheet_t *cover_from_44x44(g16_sheet_t *cov, const uint16_t *src44)
+{
+    if (!cov->px && g16_sheet_alloc(cov, MENU_CARD, MENU_CARD) == 0) {
+        for (int y = 0; y < MENU_CARD; y++) {
+            for (int x = 0; x < MENU_CARD; x++) {
+                int idx = y * MENU_CARD + x;
+                cov->px[idx] = src44[(y >> 1) * 44 + (x >> 1)];
+                cov->alpha[idx] = 1;
+            }
+        }
+        int cells = (MENU_CARD / G16_CELL) * (MENU_CARD / G16_CELL);
+        for (int c = 0; c < cells; c++) cov->cell_opaque[c] = 1;
+        cov->version++;
+    }
+    return cov->px ? cov : NULL;
+}
 
 static const g16_sheet_t *nes_ppu_cover(void)
 {
     static g16_sheet_t s_cov;
-    if (!s_cov.px && g16_sheet_alloc(&s_cov, MENU_CARD, MENU_CARD) == 0) {
-        for (int y = 0; y < MENU_CARD; y++) {
-            for (int x = 0; x < MENU_CARD; x++) {
-                int idx = y * MENU_CARD + x;
-                s_cov.px[idx] = nes_cover_44x44[(y >> 1) * 44 + (x >> 1)];
-                s_cov.alpha[idx] = 1;
-            }
-        }
-        int cells = (MENU_CARD / G16_CELL) * (MENU_CARD / G16_CELL);
-        for (int c = 0; c < cells; c++) s_cov.cell_opaque[c] = 1;
-        s_cov.version++;
-    }
-    return s_cov.px ? &s_cov : NULL;
+    return cover_from_44x44(&s_cov, nes_cover_44x44);
+}
+
+static const g16_sheet_t *sotn_cover(void)
+{
+    static g16_sheet_t s_cov;
+    return cover_from_44x44(&s_cov, sotn_cover_44x44);
 }
 
 static int tab_items(int tab, int *idx)
 {
     int n = lib_tab_items(tab == TAB_DEV, idx);
-    if (tab == TAB_GAMES && n < LIB_MAX + 16) {
+    if (tab == TAB_GAMES && n < LIB_MAX + 15) {
         idx[n++] = IDX_NESPPU;
+        idx[n++] = IDX_SOTN;
     }
     if (tab == TAB_DEV) {               /* the projects are not listed: the editors open them (Open) */
         for (int t = 0; t < home_tools() && n < LIB_MAX + 16; t++)
@@ -600,7 +615,7 @@ static void cart_act(int row, int how, home_do_t *d)
 
 enum { ASK_NONE, ASK_SWITCH, ASK_PANEL, ASK_MARKET, ASK_OFFER, ASK_COMPAT, ASK_UPDATE_SUSPENDED };
 enum { GO_NONE, GO_PLAY, GO_SDK, GO_SOUND, GO_CODE, GO_STUDIO, GO_ANIMATOR, GO_MESH, GO_PIXEL, GO_TEXT, GO_UPLOAD,
-       GO_NETPLAY, GO_NESPPU };
+       GO_NETPLAY, GO_NESPPU, GO_SOTN };
 
 #define DEPTH_MAX 4
 
@@ -744,6 +759,11 @@ static void cm_draw(cmenu_t *m)
             if (idx[i] == IDX_NESPPU) {
                 items[i] = (menu_item_t){ .title = "Super Mario (ARM)", .path = "",
                                           .kind = "native", .cover = nes_ppu_cover() };
+                continue;
+            }
+            if (idx[i] == IDX_SOTN) {
+                items[i] = (menu_item_t){ .title = "Castlevania SOTN (ARM)", .path = "",
+                                          .kind = "native", .cover = sotn_cover() };
                 continue;
             }
             if (idx[i] < 0) {
@@ -1378,6 +1398,8 @@ static int cm_activate(cmenu_t *m)
         int i = m->gfx ? idx[m->tsel[m->tab]] : m->sel;
         if (i == IDX_NESPPU) {
             m->go = GO_NESPPU;
+        } else if (i == IDX_SOTN) {
+            m->go = GO_SOTN;
         } else if (i < 0) {
             home_tool_start(-1 - i, &m->d);
             if (m->d.what == HOME_MONITOR)
@@ -1483,6 +1505,12 @@ static void cm_launch(cmenu_t *m)
     case GO_NESPPU:
         lib_suspend_close();
         nes_ppu_demo(m->fb);
+        crumb("cartridge menu", NULL);
+        m->depth = 0;
+        break;
+    case GO_SOTN:
+        lib_suspend_close();
+        sotn_demo(m->fb);
         crumb("cartridge menu", NULL);
         m->depth = 0;
         break;

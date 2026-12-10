@@ -267,6 +267,13 @@ test-psx: tests/psx/core_test.c $(PSX_CORE) $(wildcard core/src/bm/psx*.h)
 	$(HOSTCC) -O1 -g -Wall -Wextra -Icore/src/bm -o $(BUILD)/host/psx_core_test tests/psx/core_test.c $(PSX_CORE)
 	$(BUILD)/host/psx_core_test
 
+# Native ARM32 Castlevania: SOTN host unit tests (VDP, pak loader, forest cutscene, NO3 gameplay).
+SOTN_SRCS := core/src/kernel/sotn_vdp.c core/src/kernel/sotn_assets.c core/src/kernel/sotn_game.c
+test-sotn: tests/sotn/sotn_test.c $(SOTN_SRCS) $(wildcard core/src/kernel/sotn_*.h)
+	@mkdir -p $(BUILD)/host
+	$(HOSTCC) -std=c11 -O2 -g -Wall -Wextra -Werror -DSOTN_HOST_BUILD -Icore/src -Icore/src/kernel -o $(BUILD)/host/sotn_test tests/sotn/sotn_test.c $(SOTN_SRCS)
+	$(BUILD)/host/sotn_test
+
 # bm SNES tests: the C core on small programs (tests/snes/core_test.c) and the cartridge in bmhost with a test ROM
 # made by tests/snes/make_testrom.py (tests/snes/render_test.py reads the pictures).
 test-snes: $(BUILD)/host/bmhost-bin $(BUILD)/host/luahost $(BUILD)/bm/snes.bm tests/snes/render_test.py tests/snes/make_testrom.py tests/snes/pic_due_test.lua bm/snes/src/pic.lua
@@ -1101,7 +1108,7 @@ test-bench3d-all: $(BUILD)/host/bmhost-gpu $(BUILD)/bm/bench3d.bm tests/bench3d/
 	$(PYTHON) tests/bench3d/check.py $(BUILD)/bench3d-all.log --profiles ARM/VSQ/VSQ2
 
 .DEFAULT_GOAL := all
-.PHONY: FORCE test-snes-m7rom test-snes-m7rom-arm test-snes-asm test-snes-gfx test-snes-code test-snes-run test-snes-rom test-snes-oam test-snes-bg test-snes-learn test-snes-audio-ref test-snes-dsp77 test-snes-dsp77-arm test-snes-gsu test-snes-gsu-diff test-snes-gsu-arm test-snes-smw2 test-snes-smw2-arm bench-snes-gsu bench-snes-cpu test-snes-g2 test-typed test-bml bench-bml test-snes test-nes test-psx test-psx-cart test-tape test-snes-ppu test-snes-ppu-arm bench-snes-ppu test-islandbench test-darknight test-sidbox test-bmm test-netfetch test-web test-web-bmm test-agent test-agent-relay test-webplayer test-wasm test-wasm-3d bmhost-wasm web-player test-cel test-hero test-controls test-keymap test-gamekit test-game-trace test-gameapi test-screen-modes test-layout test-write test-shot test-sheet-png test-sheet-gif test-shot test-profile test-online test-bmnet test-loading test-smp test-qpu test-qpurun test-qpucheck test-etc1 test-gpu3d test-gpu3d-opt test-bench3d test-bench3d-all test-impostor test-queue2d test-gpu2d-only test-gpu3d-light test-b3d test-v3d bench3d count-insns all clean firmware image \
+.PHONY: FORCE test-snes-m7rom test-snes-m7rom-arm test-snes-asm test-snes-gfx test-snes-code test-snes-run test-snes-rom test-snes-oam test-snes-bg test-snes-learn test-snes-audio-ref test-snes-dsp77 test-snes-dsp77-arm test-snes-gsu test-snes-gsu-diff test-snes-gsu-arm test-snes-smw2 test-snes-smw2-arm bench-snes-gsu bench-snes-cpu test-snes-g2 test-typed test-bml bench-bml test-snes test-nes test-psx test-psx-cart test-sotn test-tape test-snes-ppu test-snes-ppu-arm bench-snes-ppu test-islandbench test-darknight test-sidbox test-bmm test-netfetch test-web test-web-bmm test-agent test-agent-relay test-webplayer test-wasm test-wasm-3d bmhost-wasm web-player test-cel test-hero test-controls test-keymap test-gamekit test-game-trace test-gameapi test-screen-modes test-layout test-write test-shot test-sheet-png test-sheet-gif test-shot test-profile test-online test-bmnet test-loading test-smp test-qpu test-qpurun test-qpucheck test-etc1 test-gpu3d test-gpu3d-opt test-bench3d test-bench3d-all test-impostor test-queue2d test-gpu2d-only test-gpu3d-light test-b3d test-v3d bench3d count-insns all clean firmware image \
         image-pi1 sdcard install sdcard-chainloader qemu qemu7 qemu-screenshot \
         run-serial test test-map3d test-jobs test-bm test-res test-ai test-img2mesh ai-model test-predict test-padtype predict-bench syllables test-usb test-battery-curve test-audio \
         test-music music-model \
