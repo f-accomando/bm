@@ -520,7 +520,7 @@ def run_self_test():
 def main():
     ap = argparse.ArgumentParser(description="Clean-room SLES-00524 / SLUS-00067 SOTN v2 extractor")
     ap.add_argument("disc", nargs="?", help="Path to .cue, .bin, or .iso")
-    ap.add_argument("-o", "--output", default="build/sotn_sles.bmz", help="Output .bmz/.pak path")
+    ap.add_argument("-o", "--output", default="build/sotn.bmz", help="Output .bmz/.pak path")
     ap.add_argument("--inspect", action="store_true", help="Inspect ISO9660 filesystem")
     ap.add_argument("--self-test", action="store_true", help="Run synthetic ISO9660 v2 self-test")
     args = ap.parse_args()

@@ -175,8 +175,9 @@ void sotn_demo(framebuffer_t *fb)
     fb_fill_rect(fb, 0, 0, fb->width, fb->height, fb_color(fb, 0, 0, 0));
 
     sotn_assets_init_fallback(&s_vdp, &s_world);
-    static const char *const pak_paths[2] = { "/bmz/sotn_sles.bmz", "/sotn/no3_slice.pak" };
-    for (int p = 0; p < 2; p++) {
+    /* /bmz/sotn.bmz first: the bridge sends 8.3 names only */
+    static const char *const pak_paths[3] = { "/bmz/sotn.bmz", "/bmz/sotn_sles.bmz", "/sotn/no3_slice.pak" };
+    for (int p = 0; p < 3; p++) {
         fat_entry_t pak_entry;
         if (fat_find(pak_paths[p], &pak_entry) == 0 && pak_entry.size > 0 && pak_entry.size <= (1024u * 1024u)) {
             uint8_t *pak_buf = NULL;
