@@ -77,7 +77,7 @@ function hack_compile_and_run(sc)
 end
 
 function hack_update()
-  if btnp("b") or keyp("tab") then
+  if act_back() or k_hit("\t") then
     if HACK.focus == "editor" then
       HACK.focus = "scripts"
       sfx_beep(340, 30)
@@ -86,18 +86,18 @@ function hack_update()
   end
 
   if HACK.focus == "rig" then
-    if btnp("up") then HACK.rig_slot = ((HACK.rig_slot - 2) % 4) + 1; sfx_beep(420, 20)
-    elseif btnp("down") then HACK.rig_slot = (HACK.rig_slot % 4) + 1; sfx_beep(420, 20)
-    elseif btnp("left") then hack_cycle_part(SLOT_ORDER[HACK.rig_slot], -1)
-    elseif btnp("right") or btnp("ok") then hack_cycle_part(SLOT_ORDER[HACK.rig_slot], 1)
-    elseif keyp("right") then HACK.focus = "scripts" end
-    if btnp("x") then HACK.focus = "scripts"; sfx_beep(480, 25) end
+    if act_up() then HACK.rig_slot = ((HACK.rig_slot - 2) % 4) + 1; sfx_beep(420, 20)
+    elseif act_down() then HACK.rig_slot = (HACK.rig_slot % 4) + 1; sfx_beep(420, 20)
+    elseif act_left() then hack_cycle_part(SLOT_ORDER[HACK.rig_slot], -1)
+    elseif act_right() or act_ok() then hack_cycle_part(SLOT_ORDER[HACK.rig_slot], 1)
+    end
+    if btnp("x") or k_hit("c") then HACK.focus = "scripts"; sfx_beep(480, 25) end
 
   elseif HACK.focus == "scripts" then
-    if btnp("up") then HACK.script_idx = ((HACK.script_idx - 2) % #SCRIPTS) + 1; sfx_beep(420, 20)
-    elseif btnp("down") then HACK.script_idx = (HACK.script_idx % #SCRIPTS) + 1; sfx_beep(420, 20)
-    elseif btnp("left") or btnp("x") then HACK.focus = "rig"; sfx_beep(480, 25)
-    elseif btnp("ok") or btnp("right") then
+    if act_up() then HACK.script_idx = ((HACK.script_idx - 2) % #SCRIPTS) + 1; sfx_beep(420, 20)
+    elseif act_down() then HACK.script_idx = (HACK.script_idx % #SCRIPTS) + 1; sfx_beep(420, 20)
+    elseif act_left() or btnp("x") or k_hit("c") then HACK.focus = "rig"; sfx_beep(480, 25)
+    elseif act_ok() or act_right() then
       HACK.focus = "editor"
       HACK.patch_idx = 1
       sfx_beep(600, 35)
@@ -110,17 +110,17 @@ function hack_update()
       patches = { 1, 1 }
       G.script_patches[sc.id] = patches
     end
-    if btnp("up") then HACK.patch_idx = ((HACK.patch_idx - 2) % #sc.patches) + 1; sfx_beep(420, 20)
-    elseif btnp("down") then HACK.patch_idx = (HACK.patch_idx % #sc.patches) + 1; sfx_beep(420, 20)
-    elseif btnp("left") then
+    if act_up() then HACK.patch_idx = ((HACK.patch_idx - 2) % #sc.patches) + 1; sfx_beep(420, 20)
+    elseif act_down() then HACK.patch_idx = (HACK.patch_idx % #sc.patches) + 1; sfx_beep(420, 20)
+    elseif act_left() then
       local p = sc.patches[HACK.patch_idx]
       patches[HACK.patch_idx] = ((patches[HACK.patch_idx] - 2) % #p.opts) + 1
       sfx_beep(520, 25)
-    elseif btnp("right") then
+    elseif act_right() then
       local p = sc.patches[HACK.patch_idx]
       patches[HACK.patch_idx] = (patches[HACK.patch_idx] % #p.opts) + 1
       sfx_beep(520, 25)
-    elseif btnp("ok") or keyp("return") or keyp("f5") then
+    elseif act_ok() or k_hit("f5") then
       hack_compile_and_run(sc)
     end
   end

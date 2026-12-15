@@ -88,40 +88,38 @@ function ai_term_update()
   end
 
   if AI_TERM.typing then
-    if keyp("escape") then
-      AI_TERM.typing = false
-      return
-    elseif keyp("return") then
-      if #AI_TERM.input_buf > 0 then
-        local q = AI_TERM.input_buf
-        AI_TERM.input_buf = ""
+    for _, k in ipairs(KEYS_QUEUE) do
+      if k == "esc" then
         AI_TERM.typing = false
-        ai_term_send(q)
-      end
-      return
-    elseif keyp("backspace") then
-      if #AI_TERM.input_buf > 0 then
-        AI_TERM.input_buf = string.sub(AI_TERM.input_buf, 1, #AI_TERM.input_buf - 1)
-      end
-    end
-    if textinput then
-      local ch = textinput()
-      if ch and #ch > 0 and #AI_TERM.input_buf < 80 then
-        AI_TERM.input_buf = AI_TERM.input_buf .. ch
+        return
+      elseif k == "\n" then
+        if #AI_TERM.input_buf > 0 then
+          local q = AI_TERM.input_buf
+          AI_TERM.input_buf = ""
+          AI_TERM.typing = false
+          ai_term_send(q)
+        end
+        return
+      elseif k == "\b" then
+        if #AI_TERM.input_buf > 0 then
+          AI_TERM.input_buf = string.sub(AI_TERM.input_buf, 1, #AI_TERM.input_buf - 1)
+        end
+      elseif #k == 1 and string.byte(k) >= 32 and string.byte(k) < 127 and #AI_TERM.input_buf < 80 then
+        AI_TERM.input_buf = AI_TERM.input_buf .. k
       end
     end
     return
   end
 
-  if btnp("up") then
+  if act_up() then
     AI_TERM.preset_idx = ((AI_TERM.preset_idx - 2) % #AI_TERM.presets) + 1
     sfx_beep(420, 20)
-  elseif btnp("down") then
+  elseif act_down() then
     AI_TERM.preset_idx = (AI_TERM.preset_idx % #AI_TERM.presets) + 1
     sfx_beep(420, 20)
-  elseif btnp("ok") or keyp("return") then
+  elseif act_ok() then
     ai_term_send(AI_TERM.presets[AI_TERM.preset_idx])
-  elseif keyp("t") or btnp("x") then
+  elseif k_hit("t") or btnp("x") then
     AI_TERM.typing = true
     sfx_beep(600, 30)
   end

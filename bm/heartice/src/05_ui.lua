@@ -44,6 +44,30 @@ local reg_idx = 1
 local toast_msg, toast_t = "", 0
 local snow = {}
 
+KEYS_QUEUE = {}
+local keys_map = {}
+
+function poll_keys()
+  KEYS_QUEUE = {}
+  keys_map = {}
+  if not keyp then return end
+  while true do
+    local k = keyp()
+    if not k then break end
+    KEYS_QUEUE[#KEYS_QUEUE + 1] = k
+    keys_map[k] = true
+  end
+end
+
+function k_hit(name) return keys_map[name] == true end
+function act_up()    return btnp("up")    or k_hit("up")    or k_hit("w") end
+function act_down()  return btnp("down")  or k_hit("down")  or k_hit("s") end
+function act_left()  return btnp("left")  or k_hit("left")  or k_hit("a") end
+function act_right() return btnp("right") or k_hit("right") or k_hit("d") end
+function act_ok()    return btnp("ok")    or k_hit("\n")    or k_hit(" ") or k_hit("z") end
+function act_back()  return btnp("back")  or k_hit("esc")   or k_hit("x") or k_hit("\b") end
+function act_start() return btnp("start") or k_hit("\n") end
+
 G = {}
 
 local function init_snow()
@@ -228,6 +252,7 @@ end
 -- === UPDATE ===
 function _update()
   frame_cnt = frame_cnt + 1
+  poll_keys()
   U.update()
   if toast_t > 0 then toast_t = toast_t - 1 end
 
@@ -239,9 +264,9 @@ function _update()
   if mode == "title" then
     local has_save = saved and saved(1) ~= nil
     local max_opt = has_save and 2 or 1
-    if btnp("up") or btnp("down") then
+    if act_up() or act_down() then
       if max_opt > 1 then title_sel = (title_sel == 1) and 2 or 1; sfx_beep(440, 25) end
-    elseif btnp("ok") or keyp("return") then
+    elseif act_ok() or act_start() then
       if has_save and title_sel == 1 then
         G = saved(1)
         mode = "play"
@@ -256,9 +281,9 @@ function _update()
   end
 
   if mode == "chargen" then
-    if btnp("up") then chargen_idx = ((chargen_idx - 2) % #SKILLS_CATALOG) + 1; sfx_beep(420, 20)
-    elseif btnp("down") then chargen_idx = (chargen_idx % #SKILLS_CATALOG) + 1; sfx_beep(420, 20)
-    elseif btnp("ok") then
+    if act_up() then chargen_idx = ((chargen_idx - 2) % #SKILLS_CATALOG) + 1; sfx_beep(420, 20)
+    elseif act_down() then chargen_idx = (chargen_idx % #SKILLS_CATALOG) + 1; sfx_beep(420, 20)
+    elseif btnp("ok") or k_hit(" ") or k_hit("z") then
       local sk = SKILLS_CATALOG[chargen_idx].id
       if G.skills[sk] then
         G.skills[sk] = nil
@@ -268,7 +293,7 @@ function _update()
         if cnt < 4 then G.skills[sk] = true else show_toast("Massimo 4 abilita'!") end
       end
       sfx_beep(540, 30)
-    elseif btnp("start") or keyp("return") then
+    elseif act_start() then
       local cnt = 0
       for _ in pairs(G.skills) do cnt = cnt + 1 end
       if cnt == 4 then
@@ -283,13 +308,15 @@ function _update()
     return
   end
 
-  -- Play mode: Tab switching (keys 1-4 or L1/R1)
-  if keyp("1") then tab = 1; sfx_beep(500, 20)
-  elseif keyp("2") then tab = 2; sfx_beep(500, 20)
-  elseif keyp("3") then tab = 3; sfx_beep(500, 20)
-  elseif keyp("4") or btnp("select") then tab = 4; sfx_beep(500, 20)
-  elseif btnp("l1") then tab = ((tab - 2) % 4) + 1; sfx_beep(500, 20)
-  elseif btnp("r1") then tab = (tab % 4) + 1; sfx_beep(500, 20)
+  -- Play mode: Tab switching (keys 1-4 or L1/R1, ignored while typing prompt)
+  if not (tab == 3 and AI_TERM.typing) then
+    if k_hit("1") then tab = 1; sfx_beep(500, 20)
+    elseif k_hit("2") then tab = 2; sfx_beep(500, 20)
+    elseif k_hit("3") then tab = 3; sfx_beep(500, 20)
+    elseif k_hit("4") or btnp("select") or k_hit("\t") then tab = 4; sfx_beep(500, 20)
+    elseif btnp("l1") then tab = ((tab - 2) % 4) + 1; sfx_beep(500, 20)
+    elseif btnp("r1") then tab = (tab % 4) + 1; sfx_beep(500, 20)
+    end
   end
 
   -- Mouse click on top tabs
@@ -311,10 +338,10 @@ function _update()
     ai_term_update()
     return
   elseif tab == 4 then
-    if btnp("left") then reg_idx = ((reg_idx - 2) % #BOOK_ORDER) + 1; sfx_beep(420, 15)
-    elseif btnp("right") then reg_idx = (reg_idx % #BOOK_ORDER) + 1; sfx_beep(420, 15)
-    elseif btnp("up") then reg_idx = ((reg_idx - 8) % #BOOK_ORDER) + 1; sfx_beep(420, 15)
-    elseif btnp("down") then reg_idx = ((reg_idx + 6) % #BOOK_ORDER) + 1; sfx_beep(420, 15)
+    if act_left() then reg_idx = ((reg_idx - 2) % #BOOK_ORDER) + 1; sfx_beep(420, 15)
+    elseif act_right() then reg_idx = (reg_idx % #BOOK_ORDER) + 1; sfx_beep(420, 15)
+    elseif act_up() then reg_idx = ((reg_idx - 8) % #BOOK_ORDER) + 1; sfx_beep(420, 15)
+    elseif act_down() then reg_idx = ((reg_idx + 6) % #BOOK_ORDER) + 1; sfx_beep(420, 15)
     end
     return
   end
@@ -323,11 +350,11 @@ function _update()
   local ch = BOOK[G.chapter]
   if not ch then return end
   local n = #ch.choices
-  if btnp("up") then choice_idx = ((choice_idx - 2) % n) + 1; sfx_beep(420, 20)
-  elseif btnp("down") then choice_idx = (choice_idx % n) + 1; sfx_beep(420, 20)
-  elseif btnp("ok") or keyp("return") then
+  if act_up() then choice_idx = ((choice_idx - 2) % n) + 1; sfx_beep(420, 20)
+  elseif act_down() then choice_idx = (choice_idx % n) + 1; sfx_beep(420, 20)
+  elseif act_ok() then
     pick_choice(ch.choices[choice_idx])
-  elseif btnp("y") or keyp("h") then
+  elseif btnp("y") or k_hit("h") or k_hit("v") then
     if G.items.medkit and G.hp < G.max_hp then
       G.items.medkit = nil
       G.hp = math.min(G.max_hp, G.hp + 8)
