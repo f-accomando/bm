@@ -85,8 +85,13 @@ typedef struct {
 
 typedef struct {
     nes_entity_t list[NES_MAX_ENEMIES];
-    uint8_t      stomp_chain;  /* Reset on_ground: 100,200,400,500,800,1000,2000,4000,5000,8000,1UP */
-    uint16_t     cannon_timer; /* Shared Bill Blaster firing cadence */
+    uint8_t      stomp_chain;   /* Reset on_ground: 100,200,400,500,800,1000,2000,4000,5000,8000,1UP */
+    uint16_t     cannon_timer;  /* Shared Bill Blaster firing cadence */
+    uint8_t      hard_mode;     /* PrimaryHardMode ($076A): Goomba->Buzzy & faster enemy walk */
+    uint8_t      bowser_world;  /* 1..8 for Fake Bowser ($D736) & World>=6 hammer throw */
+    uint8_t      active_frenzy; /* 0=none, 0x48=Cheep leap frenzy, 0x49=Bullet frenzy */
+    uint16_t     frenzy_timer;  /* Cadence counter for active frenzy spawner */
+    uint8_t      jump_held;     /* HID_A held for Jumpspring -0x0900 super bounce */
 } nes_entity_mgr_t;
 
 /* Populates enemies from authentic SMB1 enemy_data bytes (terminated by 0xFF). */

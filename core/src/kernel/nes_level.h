@@ -20,7 +20,7 @@
 #include "nes_ppu.h"
 
 #define NES_LEVEL_ROWS     13
-#define NES_LEVEL_MAX_COLS 256  /* Up to 16 pages * 16 metatiles = 4096 px */
+#define NES_LEVEL_MAX_COLS 512  /* Up to 32 pages * 16 metatiles (8-1=388, 8-4=317) */
 
 /* Authentic SMB1 8-bit Metatile IDs (matching MetatileGraphics $8B10..$8CA4) */
 #define MT_SMB_EMPTY          0x00  /* Sky / passable (pal 0) */
@@ -137,12 +137,17 @@ typedef struct {
     int     warp_col;       /* Column of Warp Zone scroll-stop (-1 if none) */
     int     scroll_stop_cols[4];
     int     num_scroll_stops;
-    uint8_t cannon_col[16];
-    uint8_t cannon_row[16];
-    int     num_cannons;
-    uint8_t pipe_col[16];
-    uint8_t pipe_row[16];
-    int     num_pipes;
+    uint16_t cannon_col[16];
+    uint8_t  cannon_row[16];
+    int      num_cannons;
+    uint16_t pipe_col[16];
+    uint8_t  pipe_row[16];
+    int      num_pipes;
+    uint16_t frenzy_cols[12];
+    uint8_t  frenzy_types[12]; /* 0x48=Cheep frenzy, 0x49=Bullet frenzy, 0x4A=Stop */
+    int      num_frenzy;
+    uint16_t loop_cols[12];    /* y==13 0x4B Castle Maze Loop checkpoint columns */
+    int      num_loops;
 } nes_level_t;
 
 /* Decodes a compressed SMB1 area buffer (terminated by 0xFD) into `lvl`. */

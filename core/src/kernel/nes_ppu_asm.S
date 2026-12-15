@@ -114,10 +114,10 @@ nes_asm_player_apply_gravity:
     moveq   r12, #0x20
 .Lgrav_apply:
 
-    add     r3, r3, r12             @ vel_y += gravity
-    mov     r1, #0x0480             @ max fall speed (4.5 pixels/frame in 24.8)
+    add     r3, r3, r12             @ vel_y += gravity (1/256 px/frame^2)
+    mov     r1, #0x0500             @ SMB1 ImposeGravity ($C009/$BF5E): max fall speed = 5.0 px/f
     cmp     r3, r1
-    movgt   r3, r1                  @ clamp vel_y <= 0x0480 without branch
+    movgt   r3, r1                  @ clamp vel_y <= 0x0500 without branch
 
     add     r2, r2, r3              @ pos_y += vel_y
     str     r2, [r0, #0]
@@ -127,46 +127,77 @@ nes_asm_player_apply_gravity:
 
 /* ----------------------------------------------------------------------------
  * void nes_asm_player_move_x(int32_t *pos_x, int32_t *vel_x, int32_t dir, int flags);
- *   r0 = pos_x, r1 = vel_x, r2 = dir (-1/0/+1), r3 = flags (bit0=run, bit1=on_ground)
+ *   r0 = pos_x, r1 = vel_x, r2 = dir (-1/0/+1)
+ *   r3 = flags: bit0=run(B/hold), bit1=on_ground, bit2=underwater
+ *
+ * Exact PAL Rev A constants ($B440..$B449, $B51C..$B622):
+ *   - MaxLeft/Right: run +/-0x0300 (3.00 px/f), walk +/-0x01C0 (1.75 px/f),
+ *     water swim +/-0x0130, water walk +/-0x00E0.
+ *   - Accel/Friction: run +0x1C, walk +0x10, coast 0x18 (when fast) / 0x10.
+ *   - Ground skid decel: 2x accel (0x38 running / 0x20 walking); air reverse 0x10.
+ *   - Skid zero-snap threshold ($B5B6): |vel_x| < 0x00D0 snaps to 0 cleanly.
  * -------------------------------------------------------------------------- */
     .global nes_asm_player_move_x
     .type   nes_asm_player_move_x, %function
 nes_asm_player_move_x:
     push    {r4, r5, lr}
-    mov     r5, r3                  @ r5 = flags
+    mov     r5, r3                  @ r5 = flags (bit0=run, bit1=ground, bit2=water)
     ldr     r3, [r1]                @ r3 = *vel_x
 
     cmp     r2, #0
     bgt     .Laccel_right
     blt     .Laccel_left
 
-    /* dir == 0: SMB1 coasting friction (0x0D) ONLY when on_ground (bit 1 set) */
+    /* dir == 0: SMB1 ground deceleration ($B5CC): 0x18 if fast (>=0x01C0), else 0x10 */
     tst     r5, #2
     beq     .Lmove_apply
-    cmp     r3, #0x0D
-    subgt   r3, r3, #0x0D
-    bgt     .Lmove_apply
-    cmn     r3, #0x0D
-    addlt   r3, r3, #0x0D
-    movge   r3, #0
+    cmp     r3, #0x01C0
+    cmnle   r3, #0x01C0
+    mov     r4, #0x10
+    movgt   r4, #0x18
+    cmp     r3, #0
+    beq     .Lmove_apply
+    blt     .Lcoast_neg
+    subs    r3, r3, r4
+    movlt   r3, #0
+    b       .Lmove_apply
+.Lcoast_neg:
+    adds    r3, r3, r4
+    movgt   r3, #0
     b       .Lmove_apply
 
 .Laccel_right:
     cmp     r3, #0                  @ skidding (vel_x < 0 while pressing right)?
     bge     .Lwalk_right
-    tst     r5, #2
-    movne   r4, #0x1A               @ ground skid decel (+0x1A)
-    moveq   r4, #0x0E               @ gentler air reverse
+    cmn     r3, #0x00D0             @ |vel_x| < 0x00D0 -> snap to 0 ($B5B6)
+    movgt   r3, #0
+    bgt     .Lwalk_right
+    tst     r5, #2                  @ on ground?
+    beq     .Lair_rev_r
+    tst     r5, #1
+    movne   r4, #0x38               @ 2x run skid decel
+    moveq   r4, #0x20               @ 2x walk skid decel
+    b       .Lapply_right_spd
+.Lair_rev_r:
+    mov     r4, #0x10               @ air deceleration without 2x
     b       .Lapply_right_spd
 .Lwalk_right:
     tst     r5, #1
-    movne   r4, #0x0F               @ SMB1 run accel (+0x0F)
-    moveq   r4, #0x0A               @ SMB1 walk accel (+0x0A)
+    movne   r4, #0x1C               @ PAL run accel ($B447+0 -> 0x01C0>>4)
+    moveq   r4, #0x10               @ PAL walk accel ($B447+1 -> 0x0100>>4)
 .Lapply_right_spd:
     add     r3, r3, r4
+    tst     r5, #4                  @ underwater?
+    bne     .Lwater_cap_r
     tst     r5, #1
-    movne   r4, #0x0290             @ max run speed (2.56 px/frame)
-    moveq   r4, #0x0190             @ max walk speed (1.56 px/frame)
+    movne   r4, #0x0300             @ PAL max run speed ($B443+0 = 0x30)
+    moveq   r4, #0x01C0             @ PAL max walk speed ($B443+1 = 0x1C)
+    b       .Lclamp_r
+.Lwater_cap_r:
+    tst     r5, #2
+    movne   r4, #0x00E0             @ PAL water walk cap ($B443+3 = 0x0E)
+    moveq   r4, #0x0130             @ PAL water swim cap ($B443+2 = 0x13)
+.Lclamp_r:
     cmp     r3, r4
     movgt   r3, r4
     b       .Lmove_apply
@@ -174,19 +205,35 @@ nes_asm_player_move_x:
 .Laccel_left:
     cmp     r3, #0                  @ skidding (vel_x > 0 while pressing left)?
     ble     .Lwalk_left
+    cmp     r3, #0x00D0             @ |vel_x| < 0x00D0 -> snap to 0 ($B5B6)
+    movlt   r3, #0
+    blt     .Lwalk_left
     tst     r5, #2
-    movne   r4, #0x1A               @ ground skid decel (-0x1A)
-    moveq   r4, #0x0E
+    beq     .Lair_rev_l
+    tst     r5, #1
+    movne   r4, #0x38               @ 2x run skid decel
+    moveq   r4, #0x20               @ 2x walk skid decel
+    b       .Lapply_left_spd
+.Lair_rev_l:
+    mov     r4, #0x10
     b       .Lapply_left_spd
 .Lwalk_left:
     tst     r5, #1
-    movne   r4, #0x0F
-    moveq   r4, #0x0A
+    movne   r4, #0x1C
+    moveq   r4, #0x10
 .Lapply_left_spd:
     sub     r3, r3, r4
+    tst     r5, #4
+    bne     .Lwater_cap_l
     tst     r5, #1
-    movne   r4, #0x0290
-    moveq   r4, #0x0190
+    movne   r4, #0x0300
+    moveq   r4, #0x01C0
+    b       .Lclamp_l
+.Lwater_cap_l:
+    tst     r5, #2
+    movne   r4, #0x00E0
+    moveq   r4, #0x0130
+.Lclamp_l:
     rsb     r4, r4, #0              @ -max_speed
     cmp     r3, r4
     movlt   r3, r4

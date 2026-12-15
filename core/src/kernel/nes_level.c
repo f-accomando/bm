@@ -91,7 +91,7 @@ static void draw_pipe(nes_level_t *lvl, int col, int top_row, int height, uint8_
         put_mt(lvl, col + 1, top_row + r, MT_SMB_PIPE_SHAFT_R, META_NONE);
     }
     if (lvl->num_pipes < 16) {
-        lvl->pipe_col[lvl->num_pipes] = (uint8_t)col;
+        lvl->pipe_col[lvl->num_pipes] = (uint16_t)col;
         lvl->pipe_row[lvl->num_pipes] = (uint8_t)top_row;
         lvl->num_pipes++;
     }
@@ -116,22 +116,17 @@ static void draw_reverse_l_pipe_at(nes_level_t *lvl, int col, int top_row)
     put_mt(lvl, col + 3, top_row + 1, MT_SMB_PIPE_SHAFT_R, META_NONE);
 }
 
-static void draw_castle(nes_level_t *lvl, int col, int tall_top_row)
+static void draw_castle(nes_level_t *lvl, int col, int start_row)
 {
-    /* Classic 5-wide SMB1 end-of-level castle (optional tall base below row 6) */
-    (void)tall_top_row;
-    for (int dx = 0; dx < 5; dx++) {
-        uint8_t r9  = (dx == 2) ? MT_SMB_CASTLE_DOOR_T : MT_SMB_CASTLE_BRICK;
-        uint8_t r10 = (dx == 2) ? MT_SMB_CASTLE_DOOR_B : MT_SMB_CASTLE_BRICK;
-        put_mt(lvl, col + dx, 10, r10, META_NONE);
-        put_mt(lvl, col + dx, 9,  r9,  META_NONE);
-        put_mt(lvl, col + dx, 8,  MT_SMB_CASTLE_TOP, META_NONE);
-    }
-    for (int dx = 1; dx <= 3; dx++) {
-        uint8_t r7 = (dx == 1) ? MT_SMB_CASTLE_WIN_L :
-                     (dx == 3) ? MT_SMB_CASTLE_WIN_R : MT_SMB_CASTLE_BRICK;
-        put_mt(lvl, col + dx, 7, r7, META_NONE);
-        put_mt(lvl, col + dx, 6, MT_SMB_CASTLE_TOP, META_NONE);
+    /* Authentic CastleObject ($97CF..$9868): 11x5 matrix, 0x20 draws tall rows 0..10,
+     * 0x26 draws small 5-row castle rows 6..10; col+2 gets Castle Door arches when tall/normal. */
+    if (start_row < 0) start_row = 0;
+    if (start_row > 6) start_row = 6;
+    for (int dr = 0; start_row + dr < 11; dr++) {
+        for (int dx = 0; dx < 5; dx++) {
+            uint8_t mt = smb_castle_mt[dr * 5 + (4 - dx)];
+            if (mt != 0) put_mt(lvl, col + dx, start_row + dr, mt, META_NONE);
+        }
     }
 }
 
@@ -268,7 +263,7 @@ void nes_level_decode_area(nes_level_t *lvl, const uint8_t *area_data,
                         put_mt(lvl, col, y + r, MT_SMB_CANNON_BASE, META_NONE);
                     }
                     if (lvl->num_cannons < 16) {
-                        lvl->cannon_col[lvl->num_cannons] = (uint8_t)col;
+                        lvl->cannon_col[lvl->num_cannons] = (uint16_t)col;
                         lvl->cannon_row[lvl->num_cannons] = (uint8_t)y;
                         lvl->num_cannons++;
                     }
@@ -375,6 +370,18 @@ void nes_level_decode_area(nes_level_t *lvl, const uint8_t *area_data,
             } else if (obj == 0x45 || obj == 0x46 || obj == 0x47) {
                 if (obj == 0x45) lvl->warp_col = col;
                 if (lvl->num_scroll_stops < 4) lvl->scroll_stop_cols[lvl->num_scroll_stops++] = col;
+            } else if (obj == 0x48 || obj == 0x49 || obj == 0x4A) {
+                /* AreaFrenzy ($972B): 0x48=Cheep frenzy, 0x49=Bullet frenzy, 0x4A=Stop frenzy */
+                if (lvl->num_frenzy < 12) {
+                    lvl->frenzy_cols[lvl->num_frenzy]  = (uint16_t)col;
+                    lvl->frenzy_types[lvl->num_frenzy] = obj;
+                    lvl->num_frenzy++;
+                }
+            } else if (obj == 0x4B) {
+                /* LoopCommand ($95D6 / $C0D2): Castle Maze Loop checkpoint */
+                if (lvl->num_loops < 12) {
+                    lvl->loop_cols[lvl->num_loops++] = (uint16_t)col;
+                }
             }
         } else if (y == 15) {
             uint8_t sub = obj & 0xF0;
