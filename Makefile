@@ -182,12 +182,14 @@ $(TOOL_BMS:%=$(BUILD)/%.bm): $(BUILD)/%.bm: $$(call c_lua,$$*) core/scripts/mkbm
 	$(call CART_RECIPE,$*)
 
 # Demo games (Lua only, sprites drawn in code): build/bm/<name>.bm
-GAMES := pong snake shooter astrowing kitchen titan nano8 overbit yharnam typing write ko2 sidbox bench3d font wildvale polis
+GAMES := pong snake shooter astrowing kitchen titan nano8 overbit yharnam typing write ko2 sidbox bench3d font wildvale polis heartice
 GAME_CARTS := $(patsubst %,$(BUILD)/bm/%.bm,$(GAMES))
 sheet8_yharnam := 1
 sheet8_ko2 := 1
 sheet_wildvale := bm/wildvale/art/sheet.png
 sheet8_wildvale := 1
+sheet_heartice := bm/heartice/art/sheet.png
+sheet8_heartice := 1
 # The 3D Bench (Lua edition): its models with bones and baked light, its sprite sheet and the 8 map layers
 # of the test map8 are made by bm/bench3d/build/mkassets.py (no binary in the repository)
 models_bench3d := $(BUILD)/bench3d/models.bm
@@ -215,7 +217,7 @@ $(BUILD)/bm/%.bm: $$(call c_lua,$$*) core/scripts/mkbm.py core/scripts/bmmesh.py
 	$(call CART_RECIPE,$*)
 
 # The projects (.bme) of the carts the Dev tab edits: the same cartridge, built the same way
-BME_CARTS := kitchen bmweb agent hero sidbox wildvale polis
+BME_CARTS := kitchen bmweb agent hero sidbox wildvale polis heartice
 $(BME_CARTS:%=$(BUILD)/bm/%.bme): $(BUILD)/bm/%.bme: $$(call c_lua,$$*) core/scripts/mkbm.py $$(call c_deps,$$*)
 	$(call CART_RECIPE,$*)
 
@@ -233,6 +235,12 @@ $(BUILD)/bmweb/main.lua: $(BMWEB_SRC) bm/bmweb/build/build.py
 	$(PYTHON) bm/bmweb/build/build.py $@
 
 lua_bmweb := $(BUILD)/bmweb/main.lua
+
+HEARTICE_SRC := $(sort $(wildcard bm/heartice/src/*.lua))
+$(BUILD)/heartice/main.lua: $(HEARTICE_SRC) bm/heartice/build/build.py
+	$(PYTHON) bm/heartice/build/build.py $@
+
+lua_heartice := $(BUILD)/heartice/main.lua
 
 # Kratos Build (bm/kratos): a mesh built part by part by a virtual pointer. One Lua file whose
 # PARTS table is made by bm/kratos/build/glb2parts.py. The .bme is the source, the .bm the cartridge.
@@ -1476,7 +1484,7 @@ MARKET ?= ../bm-market
 MARKET_VERSION := $(shell date -u +%Y.%m.%d)
 # The Market has its own list of games: GAMES minus MARKET_APPS_OF_GAMES.
 # typing, write and bench3d are apps: they go to the bm/apps/ folder of the Market.
-MARKET_APPS_OF_GAMES := typing write bench3d font
+MARKET_APPS_OF_GAMES := typing write bench3d font heartice
 MARKET_GAMES := $(filter-out $(MARKET_APPS_OF_GAMES),$(GAMES))
 # The apps (the bm editors): each one is a built-in cartridge, built as
 # build/<id>.bm and seeded in the bm/apps/ folder of the Market. The RGB30 gets

@@ -1,0 +1,13 @@
+# bm.info: metadata for Heart of Ice: Retro-Cyberpunk Edition
+name: Heart of Ice: Cyber
+desc: Estensione retro-cyberpunk di Heart of Ice (Dave Morris). Hardware vintage 6502/68000, coding BASIC/C/ASM, terminale AI, pixel art e registro capitoli.
+author: bm
+license: LicenseRef-BM-Community-1.0
+version: 1.0
+tags: app, gamebook, rpg, cyberpunk, retro
+type: app
+resolution: 640x360
+targets: pi,rgb30
+input: keyboard,pad,text
+needs: audio
+spec: 6
