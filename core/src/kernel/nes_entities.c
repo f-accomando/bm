@@ -1159,7 +1159,8 @@ void nes_entities_render(const nes_entity_mgr_t *mgr, nes_ppu_t *ppu,
             emit_oam(ppu, oam_idx, sx, sy, ft, 2);
         } else if (e->type == ENT_COIN_POP) {
             uint8_t ct = (uint8_t)(0x60 + ((frame >> 1) & 3u));
-            emit_oam(ppu, oam_idx, sx + 4, sy, ct, 2);
+            emit_oam(ppu, oam_idx, sx + 4, sy,     ct, 2);
+            emit_oam(ppu, oam_idx, sx + 4, sy + 8, ct, 2 | NES_OAM_FLIP_V);
         } else if (e->type == ENT_BRICK_DEBRIS) {
             uint8_t rot = ((frame >> 2) & 1) ? NES_OAM_FLIP_H : 0;
             emit_oam(ppu, oam_idx, sx, sy, 0x84, 3 | rot);
