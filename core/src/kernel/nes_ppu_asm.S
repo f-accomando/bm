@@ -294,3 +294,136 @@ nes_asm_clear_oam:
     subs    r1, r1, #1
     bne     .Loam_loop
     bx      lr
+
+
+/* ----------------------------------------------------------------------------
+ * uint64_t nes_udivmod(uint32_t n, uint32_t d);
+ *   r0 = n (dividend), r1 = d (divisor)
+ *   Returns quotient in r0, remainder in r1 (d == 0 -> q = 0, r = 0).
+ *   ARMv6 shifting restoring division using CLZ alignment.
+ * -------------------------------------------------------------------------- */
+    .global nes_udivmod
+    .type   nes_udivmod, %function
+nes_udivmod:
+    cmp     r1, #0
+    moveq   r0, #0
+    bxeq    lr
+    cmp     r0, r1
+    movlo   r1, r0
+    movlo   r0, #0
+    bxlo    lr
+
+    clz     r2, r0
+    clz     r3, r1
+    sub     r3, r3, r2
+    lsl     r1, r1, r3
+    mov     r12, #1
+    lsl     r12, r12, r3
+    mov     r2, #0
+.Ludiv_loop:
+    cmp     r0, r1
+    subhs   r0, r0, r1
+    orrhs   r2, r2, r12
+    lsr     r1, r1, #1
+    lsrs    r12, r12, #1
+    bne     .Ludiv_loop
+
+    mov     r1, r0
+    mov     r0, r2
+    bx      lr
+
+
+/* ----------------------------------------------------------------------------
+ * int64_t nes_sdivmod(int32_t n, int32_t d);
+ *   r0 = n (dividend), r1 = d (divisor)
+ *   Returns signed quotient in r0, remainder in r1 (d == 0 -> q = 0, r = 0).
+ *   Truncates toward zero (C99 semantics: sign(r) == sign(n)).
+ * -------------------------------------------------------------------------- */
+    .global nes_sdivmod
+    .type   nes_sdivmod, %function
+nes_sdivmod:
+    cmp     r1, #0
+    moveq   r0, #0
+    bxeq    lr
+
+    push    {r4, r5, lr}
+    eor     r4, r0, r1              @ bit 31 set if quotient is negative
+    mov     r5, r0                  @ bit 31 set if remainder is negative
+    cmp     r0, #0
+    rsblt   r0, r0, #0              @ |n| (unsigned; works for INT32_MIN)
+    cmp     r1, #0
+    rsblt   r1, r1, #0              @ |d| (unsigned; works for INT32_MIN)
+    bl      nes_udivmod
+    cmp     r4, #0
+    rsblt   r0, r0, #0
+    cmp     r5, #0
+    rsblt   r1, r1, #0
+    pop     {r4, r5, pc}
+
+
+/* ----------------------------------------------------------------------------
+ * void *nes_memzero(void *dst, uint32_t bytes);
+ *   r0 = dst, r1 = bytes
+ *   Zero-fills `bytes` bytes at `dst`, returning `dst` in r0.
+ * -------------------------------------------------------------------------- */
+    .global nes_memzero
+    .type   nes_memzero, %function
+nes_memzero:
+    mov     r2, r1
+    mov     r1, #0
+    b       nes_memset8
+
+
+/* ----------------------------------------------------------------------------
+ * void *nes_memset8(void *dst, uint32_t val, uint32_t bytes);
+ *   r0 = dst, r1 = val (low 8 bits), r2 = bytes
+ *   Fills `bytes` bytes at `dst` with `(uint8_t)val`, returning `dst` in r0.
+ * -------------------------------------------------------------------------- */
+    .global nes_memset8
+    .type   nes_memset8, %function
+nes_memset8:
+    cmp     r2, #0
+    bxeq    lr
+
+    and     r1, r1, #0xFF
+    orr     r1, r1, r1, lsl #8
+    orr     r1, r1, r1, lsl #16
+    mov     r3, r0
+
+.Lmset_head:
+    tst     r3, #3
+    beq     .Lmset_aligned
+    strb    r1, [r3], #1
+    subs    r2, r2, #1
+    bne     .Lmset_head
+    bx      lr
+
+.Lmset_aligned:
+    cmp     r2, #16
+    blo     .Lmset_words
+    push    {r4, r5}
+    mov     r4, r1
+    mov     r5, r1
+    mov     r12, r1
+.Lmset_16:
+    stmia   r3!, {r1, r4, r5, r12}
+    sub     r2, r2, #16
+    cmp     r2, #16
+    bhs     .Lmset_16
+    pop     {r4, r5}
+
+.Lmset_words:
+    cmp     r2, #4
+    blo     .Lmset_tail
+    str     r1, [r3], #4
+    sub     r2, r2, #4
+    b       .Lmset_words
+
+.Lmset_tail:
+    cmp     r2, #0
+    bxeq    lr
+.Lmset_tail_loop:
+    strb    r1, [r3], #1
+    subs    r2, r2, #1
+    bne     .Lmset_tail_loop
+    bx      lr

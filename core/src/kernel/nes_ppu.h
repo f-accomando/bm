@@ -9,7 +9,7 @@
  *
  * Because this is a NATIVE bare-metal port (not an emulator), we eliminate the
  * 2C02 hardware PPU registers and let the game update plain RAM arrays directly.
- * At the end of each frame (60 Hz), nes_ppu_render_frame() composites the
+ * At the end of each frame (50 Hz PAL), nes_ppu_render_frame() composites the
  * nametables and OAM sprites into a 256x240 RGB565 buffer, which is then
  * blitted (and optionally scaled) onto bm's framebuffer.
  */
@@ -94,70 +94,10 @@ typedef struct {
     int32_t jump_latch;  /* 1 once A is released in mid-air (prevents A-repress cheat) */
 } nes_player_phys_t;
 
-/* Initializes the PPU state with default Mario-style sky/ground palettes. */
-void nes_ppu_init(nes_ppu_t *ppu);
-
-/* Renders the full 256x240 frame into a caller-provided RGB565 buffer. */
-void nes_ppu_render_frame(const nes_ppu_t *ppu, uint16_t *out_rgb565);
-
 /*
- * Interactive 60 Hz test entry point called from the bm monitor ("nesppu").
- * Displays:
- *   1. Live 256x240 NativePPU scene with playable Small Mario (move/jump/scroll).
- *   2. All 512 original CHR-ROM tiles (BG 0..255 and Sprites 256..511) for
- *      direct visual verification against the original ROM.
+ * Interactive 50 Hz PAL test entry point called from the bm monitor ("nesppu")
+ * and cartridge menu (implemented in pure ARM32 assembly in nes_game_asm.S).
  */
 void nes_ppu_demo(framebuffer_t *fb);
-
-/* --- Functions implemented in ARM1176 (ARMv6) assembly (nes_ppu_asm.S) --- */
-
-/*
- * Draws one 8x8 background tile (64 bytes of 0..3 indices) into an RGB565
- * destination buffer with row stride `dst_stride_bytes`.
- */
-void nes_asm_draw_bg_tile_8x8(uint16_t *dst, uint32_t dst_stride_bytes,
-                              const uint8_t *tile_px, const uint16_t *pal4);
-
-/*
- * Draws `count` pixels (1..8) from a single 8-pixel tile row into `dst`
- * (used for fine horizontal scrolling when scroll_x % 8 != 0).
- */
-void nes_asm_draw_bg_span(uint16_t *dst, const uint8_t *tile_row,
-                          const uint16_t *pal4, uint32_t count);
-
-/*
- * Variable-height jump physics in 24.8 fixed point:
- *   - Holding jump while rising (vel_y < 0) uses low gravity (+0x16).
- *   - Releasing jump or falling uses normal gravity (+0x38), clamped at 0x0480.
- */
-void nes_asm_player_apply_gravity(nes_player_phys_t *p, int jump_held);
-
-/*
- * Updates horizontal velocity and position in 24.8 fixed point:
- *   dir = -1 (left), 0 (coast/friction), +1 (right).
- *   flags: bit 0 = run_held (max 0x0290 vs 0x0190), bit 1 = on_ground (friction only on ground).
- */
-void nes_asm_player_move_x(int32_t *pos_x, int32_t *vel_x, int32_t dir, int flags);
-
-/*
- * Fast 2D AABB overlap check written in ARMv6 ASM with variable (max_dx, max_dy)
- * thresholds. Returns 1 if |ax - bx| < max_dx && |ay - by| < max_dy, 0 otherwise.
- */
-int nes_asm_aabb_overlap(int32_t ax, int32_t ay, int32_t bx, int32_t by,
-                         int32_t max_dx, int32_t max_dy);
-
-/* Exact top-left bounding box overlap built on top of nes_asm_aabb_overlap */
-static inline int nes_aabb_hit(int32_t x1, int32_t y1, int32_t w1, int32_t h1,
-                               int32_t x2, int32_t y2, int32_t w2, int32_t h2)
-{
-    return nes_asm_aabb_overlap(x1 * 2 + w1, y1 * 2 + h1,
-                                x2 * 2 + w2, y2 * 2 + h2,
-                                w1 + w2, h1 + h2);
-}
-
-/*
- * Hides all OAM sprites by setting oam[i].y = 0xF8 using post-indexed STRB.
- */
-void nes_asm_clear_oam(nes_oam_entry_t *oam, uint32_t count);
 
 #endif /* NES_PPU_H */

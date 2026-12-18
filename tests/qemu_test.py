@@ -9094,6 +9094,57 @@ def test_sdk_code_pi(b, opts):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_nesppu_arm(b, opts):
+    """ARM32 nesppu demo: launches from monitor, renders centered NES title
+    screen on 640x360, transitions to World 1-1 on Start (.), and exits
+    cleanly back to the shell on q."""
+    q = Qemu(b("kernel.img"))
+
+    def sample_center(img):
+        return [pixel(img, x, y) for y in range(60, 300, 30) for x in range(160, 480, 32)]
+
+    try:
+        q.boot()
+        q.send(":nesppu\r")
+        q.expect("nesppu demo running", timeout=15)
+
+        title_img = None
+        title_samples = None
+        for _ in range(20):
+            img = q.screendump()
+            if img[:2] == (640, 360):
+                samples = sample_center(img)
+                if any(c != (0, 0, 0) for c in samples):
+                    title_img = img
+                    title_samples = samples
+                    break
+            time.sleep(0.25)
+        assert title_img is not None, "nesppu title screen never appeared"
+        assert title_img[:2] == (640, 360), title_img[:2]
+        assert pixel(title_img, 10, 180) == (0, 0, 0), "left pillarbox not black"
+        assert pixel(title_img, 630, 180) == (0, 0, 0), "right pillarbox not black"
+
+        time.sleep(0.5)  # ensure title_armed (frame >= 10)
+        q.send(".")      # Start: title -> WORLD 1-1 interstitial (126 frames) -> World 1-1
+        time.sleep(3.0)
+
+        world_samples = None
+        for _ in range(25):
+            img2 = q.screendump()
+            if img2[:2] == (640, 360):
+                s2 = sample_center(img2)
+                if sum(c != (0, 0, 0) for c in s2) >= len(s2) // 2 and s2 != title_samples:
+                    world_samples = s2
+                    break
+            time.sleep(0.3)
+        assert world_samples is not None, "World 1-1 scene did not appear after Start"
+
+        q.send("q")
+        q.expect("> ", timeout=10)
+    finally:
+        q.close()
+
+
 APP_TESTS = {
     "test_bmweb",
     "test_bm_write",
@@ -9123,6 +9174,7 @@ APP_TESTS = {
     "test_nano8",
     "test_debugger",
     "test_pad_typing",
+    "test_nesppu_arm",
 }
 
 
