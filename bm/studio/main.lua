@@ -1495,6 +1495,14 @@ end
 
 function build.mouse()
   if picker.open then picker_mouse(); return end
+  if U.click(0) then
+    local z = U.at()
+    if z and z.kind == "vaxis" then
+      local y, p = T.gizmo_view_yaw_pitch(z.a)
+      bd.cam.yaw, bd.yaw_to, bd.cam.pitch = y, y, clamp(p, -1.45, 0.3)
+      return
+    end
+  end
   local view = U.inside(168, 48, W - 168, HINT_Y - 48)
   if T.mouse_cam(bd.cam, 168, 48, W - 168, HINT_Y - 48, {
         lo = 2, hi = 80, pmax = 0.3, yaw = function(d) bd.yaw_to = bd.yaw_to + d; bd.cam.yaw = bd.cam.yaw + d end }) then

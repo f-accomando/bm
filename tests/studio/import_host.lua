@@ -188,8 +188,11 @@ do
   local it, err = T.import_model("robot")
   check(it and it.from == "glb" and it.name == "robot", "import_model robot: " .. tostring(err))
   local c = glb_calls[1]
-  check(c and c.path == "/glb/robot.glb" and c.o.name == "robot" and c.o.height == 2 and c.o.faces == 0 and c.o.sheet == 256,
-        "import_model: glb3d gets the defaults (height 2, faces 0, sheet 256)")
+  check(c and c.path == "/glb/robot.glb" and c.o.name == "robot" and c.o.height == 2 and c.o.faces == 0 and c.o.sheet == 256 and c.o.parts == true,
+        "import_model robot forwards default options including parts=true")
+  glb_calls = {}
+  T.import_model("robot", { parts = false })
+  check(glb_calls[1] and glb_calls[1].o.parts == false, "import_model forwards parts=false when requested")
   check(#it.v == 4 and #it.f == 2 and it.f[2][4] ~= -1 and it.sheet == nil,
         "import_model: a .glb is flat colours, no sheet, by default")
   glb_calls = {}

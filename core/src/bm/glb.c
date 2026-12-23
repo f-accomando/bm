@@ -19,6 +19,7 @@ typedef struct {
     float uv[2];
     uint32_t colour;            /* 0xRRGGBB */
     int has_uv;
+    int part;                   /* mesh-node part id for keep_parts */
 } vtx_t;
 
 typedef struct {
@@ -29,6 +30,7 @@ typedef struct {
     int nv, cap;
     int texture_image;          /* the image used by the textured faces, or -1 */
     int any_texture;
+    int cur_part, next_part;    /* active and last-assigned mesh-node part id */
     long corner_limit;          /* refuse more corners than this (0: no limit) */
     char *err;
     size_t errlen;
@@ -243,6 +245,7 @@ static int primitive(gl_t *g, const json_t *prim, const float *m)
                 cc = cc << 8 | (uint32_t)(v * 255 + 0.5f);
             }
             c[k].colour = cc;
+            c[k].part = g->cur_part;
         }
         for (int k = 0; k < 3; k++)
             if (push_corner(g, &c[k]) < 0)
@@ -260,10 +263,14 @@ static int node(gl_t *g, int index, const float *parent, int depth)
     node_matrix(n, local);
     mat_mul(parent, local, m);
     const json_t *mesh = json_at(json_get(g->js, "meshes"), (int)json_num(n, "mesh", -1));
-    if (mesh)
+    int prev_part = g->cur_part;
+    if (mesh) {
+        g->cur_part = ++g->next_part;
         for (const json_t *p = json_get(mesh, "primitives") ? json_get(mesh, "primitives")->child : NULL; p; p = p->next)
             if (primitive(g, p, m) < 0)
                 return -1;
+    }
+    g->cur_part = prev_part;
     const json_t *ch = json_get(n, "children");
     for (const json_t *c = ch ? ch->child : NULL; c; c = c->next)
         if (node(g, (int)json_num(c, NULL, -1), m, depth + 1) < 0)
@@ -531,8 +538,10 @@ int glb_to_model(const uint8_t *glb, size_t len, const char *name, const glb_opt
     while (cap < g.nv * 2)
         cap <<= 1;
     int *table = malloc((size_t)cap * sizeof *table);
-    if (!m.v || !m.f || !m.colour || !m.uv || !table) {
+    int *vpart = opts->keep_parts ? malloc((size_t)g.nv * sizeof *vpart) : NULL;
+    if (!m.v || !m.f || !m.colour || !m.uv || !table || (opts->keep_parts && !vpart)) {
         free(table);
+        free(vpart);
         fail(&g, "no memory for the model");
         goto out;
     }
@@ -542,10 +551,14 @@ int glb_to_model(const uint8_t *glb, size_t len, const char *name, const glb_opt
     int side = opts->sheet > 0 ? opts->sheet : 256;
     for (int i = 0; i < g.nv; i++) {
         const vtx_t *v = &g.v[i];
-        uint32_t h = hash_pos(v->p) & (uint32_t)(cap - 1);
+        uint32_t hv = hash_pos(v->p);
+        if (opts->keep_parts)
+            hv = (hv ^ (uint32_t)v->part) * 16777619u;
+        uint32_t h = hv & (uint32_t)(cap - 1);
         int id = -1;
         while (table[h] >= 0) {
-            if (memcmp(m.v + table[h] * 3, v->p, 12) == 0) {
+            if (memcmp(m.v + table[h] * 3, v->p, 12) == 0 &&
+                (!vpart || vpart[table[h]] == v->part)) {
                 id = table[h];
                 break;
             }
@@ -555,9 +568,12 @@ int glb_to_model(const uint8_t *glb, size_t len, const char *name, const glb_opt
             id = m.nv++;
             table[h] = id;
             memcpy(m.v + id * 3, v->p, 12);
+            if (vpart)
+                vpart[id] = v->part;
         }
         if (id >= 65535) {
             free(table);
+            free(vpart);
             fail(&g, "more than 65535 vertices: the format holds 65535 per model");
             goto out;
         }
@@ -573,6 +589,7 @@ int glb_to_model(const uint8_t *glb, size_t len, const char *name, const glb_opt
         }
     }
     free(table);
+    free(vpart);
     /* the texture, decoded now: the flat colours come from it */
     if (g.any_texture)
         tex = decode_image(&g, g.texture_image, &tw, &th);

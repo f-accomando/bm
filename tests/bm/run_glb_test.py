@@ -105,3 +105,39 @@ assert r.returncode != 0 and "more than 65535 triangles" in r.stdout and "faces"
 r = subprocess.run([tool, big, "--limit", "--faces", "5000"], capture_output=True, text=True)
 assert r.returncode == 0, r.stdout + r.stderr
 print("glb: --limit refuses 80000 triangles with a message, reduces them with --faces")
+
+# keep_parts: two touching mesh nodes stay separate with --parts and weld without it
+import json as _json
+pos = struct.pack("<18f",
+                  0, 0, 0,  1, 0, 0,  0, 1, 0,
+                  0, 0, 0,  0, 1, 0, -1, 0, 0)
+js = _json.dumps({
+    "asset": {"version": "2.0"},
+    "buffers": [{"byteLength": len(pos)}],
+    "bufferViews": [
+        {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+        {"buffer": 0, "byteOffset": 36, "byteLength": 36},
+    ],
+    "accessors": [
+        {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+        {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"},
+    ],
+    "meshes": [
+        {"primitives": [{"attributes": {"POSITION": 0}}]},
+        {"primitives": [{"attributes": {"POSITION": 1}}]},
+    ],
+    "nodes": [{"mesh": 0}, {"mesh": 1}],
+    "scenes": [{"nodes": [0, 1]}],
+    "scene": 0,
+}).encode("utf-8")
+js += b" " * ((4 - len(js) % 4) % 4)
+bin_c = pos + b"\x00" * ((4 - len(pos) % 4) % 4)
+two_glb = (struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(bin_c))
+           + struct.pack("<II", len(js), 0x4E4F534A) + js
+           + struct.pack("<II", len(bin_c), 0x004E4942) + bin_c)
+mw, _, _, infow = convert("two_weld", two_glb)
+mp, _, _, infop = convert("two_parts", two_glb, "--parts")
+assert len(mw["verts"]) == 4 and len(mw["faces"]) == 2, infow
+assert len(mp["verts"]) == 6 and len(mp["faces"]) == 2, infop
+print(f"glb: --parts keeps touching nodes separate ({infow} vs {infop})")
+

@@ -19,6 +19,7 @@ typedef struct {
     int max_faces;              /* reduce to at most this many triangles (0: no) */
     int sheet;                  /* the texture's side on the sheet (256) */
     int format_limit;           /* 1: only the format's limits (65535 vertices and triangles), refused with a message; 0: 4096 / 16384, reduced */
+    int keep_parts;             /* 1: keep separate .glb mesh nodes unwelded as distinct parts; 0: weld all touching nodes */
 } glb_opts_t;
 
 typedef struct {

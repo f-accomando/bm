@@ -1188,7 +1188,9 @@ int l_glb3d(lua_State *L)
         lua_getfield(L, 2, "sheet");
         if (lua_isinteger(L, -1))
             o.sheet = (int)lua_tointeger(L, -1);
-        lua_pop(L, 4);
+        lua_getfield(L, 2, "parts");
+        o.keep_parts = lua_toboolean(L, -1);
+        lua_pop(L, 5);
     }
     if (o.sheet < 8 || o.sheet > 1024) {
         lua_pushnil(L);

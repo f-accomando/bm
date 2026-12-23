@@ -502,6 +502,165 @@ function U.menu_draw()
   end
 end
 
+----------------------------------------------------------------- command palette
+
+local pal                       -- the searchable command palette, when open
+local PAL_VIS = 10
+
+local function pal_filter(p)
+  local q = p.q:lower()
+  local toks = {}
+  for w in q:gmatch("%S+") do toks[#toks + 1] = w end
+  local rows = {}
+  for _, it in ipairs(p.items) do
+    local ok = true
+    if #toks > 0 then
+      local hay = (it.label .. " " .. it.right):lower()
+      for _, w in ipairs(toks) do
+        if not hay:find(w, 1, true) then ok = false; break end
+      end
+    end
+    if ok then rows[#rows + 1] = it end
+  end
+  p.rows = rows
+  p.sel = #rows > 0 and 1 or 0
+  p.top = 1
+end
+
+-- Searchable command palette: items = { {label, act, [right]}, "-", ... }.
+-- Multi-word case-insensitive filter across label and shortcut text.
+function U.palette(title, items)
+  local list = {}
+  for _, it in ipairs(items or {}) do
+    if it and it ~= "-" and it[1] then
+      local label, act, right = it[1], it[2], it[3]
+      if not right and type(act) == "string" then right = U.key_name(act) end
+      list[#list + 1] = { label = tostring(label), act = act, right = right or "" }
+    end
+  end
+  pal = { title = title or "Commands", items = list, rows = {}, q = "", sel = 0, top = 1 }
+  pal_filter(pal)
+end
+
+function U.palette_open() return pal ~= nil end
+function U.palette_close() pal = nil end
+function U.palette_query() return pal and pal.q or "" end
+
+local function pal_box(p)
+  local sw, sh = 640, 360
+  if screen_size then sw, sh = screen_size() end
+  local pw = math.min(sw - 32, 464)
+  local ph = 40 + PAL_VIS * 16 + 8
+  local px = math.max(8, (sw - pw) // 2 // 8 * 8)
+  local py = math.max(24, (sh - ph) // 3 // 16 * 16)
+  return px, py, pw, ph
+end
+
+local function pal_clamp(p)
+  local n = #p.rows
+  if n == 0 then p.sel, p.top = 0, 1; return end
+  if p.sel < 1 then p.sel = 1 elseif p.sel > n then p.sel = n end
+  if p.sel < p.top then p.top = p.sel end
+  if p.sel >= p.top + PAL_VIS then p.top = p.sel - PAL_VIS + 1 end
+  if p.top < 1 then p.top = 1 end
+end
+
+local function pal_fire(act)
+  pal = nil
+  if type(act) == "function" then act()
+  elseif type(act) == "string" then U.press(act) end
+end
+
+function U.palette_update()
+  local p = pal
+  if not p then return false end
+  local px, py, pw, ph = pal_box(p)
+  local ly = py + 36
+  if U.on then
+    if U.wheel ~= 0 and #p.rows > 0 then
+      p.sel = p.sel - U.wheel
+      pal_clamp(p)
+    end
+    if U.moved and U.x >= px and U.x < px + pw and U.y >= ly and U.y < ly + PAL_VIS * 16 then
+      local idx = p.top + (U.y - ly) // 16
+      if idx >= 1 and idx <= #p.rows then p.sel = idx end
+    end
+    if U.pressed(0) then
+      if U.x >= px and U.x < px + pw and U.y >= ly and U.y < ly + PAL_VIS * 16 then
+        local idx = p.top + (U.y - ly) // 16
+        if idx >= 1 and idx <= #p.rows then pal_fire(p.rows[idx].act); return true end
+      elseif not U.inside(px, py, pw, ph) then
+        pal = nil
+      end
+      return true
+    end
+  end
+  local k = raw_keyp()
+  while k do
+    if k == "esc" or k == "^k" then
+      pal = nil
+      return true
+    elseif k == "\n" then
+      if p.sel >= 1 and p.sel <= #p.rows then pal_fire(p.rows[p.sel].act) else pal = nil end
+      return true
+    elseif k == "up" then
+      p.sel = p.sel - 1; pal_clamp(p)
+    elseif k == "down" then
+      p.sel = p.sel + 1; pal_clamp(p)
+    elseif k == "pgup" then
+      p.sel = p.sel - PAL_VIS; pal_clamp(p)
+    elseif k == "pgdn" then
+      p.sel = p.sel + PAL_VIS; pal_clamp(p)
+    elseif k == "\b" or k == "del" then
+      if #p.q > 0 then p.q = p.q:sub(1, -2); pal_filter(p) end
+    elseif #k == 1 then
+      local b = k:byte()
+      if b >= 32 and b <= 126 then p.q = p.q .. k; pal_filter(p) end
+    end
+    k = raw_keyp()
+  end
+  return true
+end
+
+function U.palette_draw()
+  local p = pal
+  if not p then return end
+  local px, py, pw, ph = pal_box(p)
+  rectfill(px + 4, py + 4, pw, ph, 0x000000)
+  rectfill(px, py, pw, ph, C.PANEL)
+  rect(px, py, pw, ph, C.LINE)
+  -- Title bar + match counter
+  rectfill(px + 1, py + 1, pw - 2, 16, C.BAR)
+  print(p.title, px + 8, py + 1, C.TEXT)
+  local cnt = #p.rows .. "/" .. #p.items
+  print(cnt, px + pw - 8 - #cnt * 8, py + 1, C.DIM)
+  -- Search input line
+  rectfill(px + 4, py + 18, pw - 8, 16, 0x101420)
+  local maxq = (pw - 32) // 8
+  local qshow = #p.q > maxq and p.q:sub(-maxq) or p.q
+  print("> " .. qshow .. "_", px + 8, py + 18, C.TEXT)
+  rectfill(px + 4, py + 35, pw - 8, 1, C.LINE)
+  -- Filtered rows
+  local ly = py + 36
+  if #p.rows == 0 then
+    print("(no matching command)", px + 8, ly, C.DIM)
+  else
+    local last = math.min(#p.rows, p.top + PAL_VIS - 1)
+    for i = p.top, last do
+      local it = p.rows[i]
+      local y = ly + (i - p.top) * 16
+      if i == p.sel then rectfill(px + 2, y, pw - 4, 16, C.SEL) end
+      local rw = #it.right > 0 and (#it.right + 2) * 8 or 0
+      local maxl = (pw - 16 - rw) // 8
+      local lbl = #it.label > maxl and (it.label:sub(1, math.max(1, maxl - 2)) .. "..") or it.label
+      print(lbl, px + 8, y, i == p.sel and 0xFFFFFF or C.TEXT)
+      if #it.right > 0 then
+        print(it.right, px + pw - 8 - #it.right * 8, y, C.DIM)
+      end
+    end
+  end
+end
+
 -- keyp() takes the mouse's keys first: installed once, for every tool that
 -- requires this library
 if raw_keyp and _ENV.keyp == raw_keyp then _ENV.keyp = mkeyp end

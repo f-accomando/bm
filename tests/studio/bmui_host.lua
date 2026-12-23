@@ -432,5 +432,44 @@ do
   li = "keyboard"
 end
 
+-- Command Palette (U.palette): multi-word filter, navigation, Enter, Esc
+do
+  local fired = {}
+  local raw_keys = {}
+  local orig_keyp = E.keyp
+  U.palette("Test Commands", {
+    { "Bevel edges (E)", function() fired[#fired + 1] = "bevel" end },
+    { "Loop cut (Ctrl+R)", "^r" },
+    "-",
+    { "Live mirror X", function() fired[#fired + 1] = "mirror" end },
+    { "Mesh Doctor repair", function() fired[#fired + 1] = "repair" end },
+  })
+  check(U.palette_open(), "palette: open")
+  -- Multi-token case-insensitive filter
+  for _, ch in ipairs({ "m", "e", "s", "h", " ", "r", "e", "p" }) do keys[#keys + 1] = ch end
+  U.palette_update()
+  check(U.palette_query() == "mesh rep", "palette: query captured")
+  drawn = {}
+  U.palette_draw()
+  local saw_repair = false
+  for _, t in ipairs(drawn) do if t.s:find("Mesh Doctor", 1, true) then saw_repair = true end end
+  check(saw_repair, "palette: filtered match drawn")
+  -- Enter executes filtered item
+  keys[#keys + 1] = "\n"
+  U.palette_update()
+  check(not U.palette_open() and fired[1] == "repair", "palette: Enter runs filtered function")
+  -- Reopen and press Esc cancels
+  U.palette("Test Commands", { { "One", function() fired[#fired + 1] = "one" end } })
+  keys[#keys + 1] = "esc"
+  U.palette_update()
+  check(not U.palette_open() and #fired == 1, "palette: Esc closes without firing")
+  -- String shortcut queues into U.press / keyp
+  U.palette("Test Commands", { { "Loop cut", "^r" } })
+  keys[#keys + 1] = "\n"
+  U.palette_update()
+  check(not U.palette_open(), "palette: string action closes palette")
+  E.keyp = orig_keyp
+end
+
 print(fails == 0 and ("bmui: " .. checks .. "/" .. checks .. " checks passed") or (fails .. " of " .. checks .. " FAILED"))
 if fails > 0 then os.exit(1) end

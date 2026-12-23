@@ -1380,6 +1380,59 @@ function G.primitive(it, shape, centre, size, col, bone)
         f[#f + 1] = { n + 1, segs + s + 1, segs + n + 1, col }
       end
     end
+  elseif shape == "cone" then
+    local segs = 8
+    for s = 0, segs - 1 do
+      local b = s / segs * 2 * pi
+      v[#v + 1] = { 0.5 * cos(b), -0.5, 0.5 * sin(b) }
+    end
+    v[#v + 1] = { 0, 0.5, 0 }
+    v[#v + 1] = { 0, -0.5, 0 }
+    local top, bot = segs + 1, segs + 2
+    for s = 0, segs - 1 do
+      local n = (s + 1) % segs
+      f[#f + 1] = { top, n + 1, s + 1, col }
+      f[#f + 1] = { bot, s + 1, n + 1, col }
+    end
+  elseif shape == "torus" then
+    local segs, rings = 12, 6
+    local R, r = 0.35, 0.15
+    for s = 0, segs - 1 do
+      local a = s / segs * 2 * pi
+      local ca, sa = cos(a), sin(a)
+      for j = 0, rings - 1 do
+        local b = j / rings * 2 * pi
+        local rr = R + r * cos(b)
+        v[#v + 1] = { rr * ca, r * sin(b), rr * sa }
+      end
+    end
+    for s = 0, segs - 1 do
+      local sn = (s + 1) % segs
+      local ac = (s + 0.5) / segs * 2 * pi
+      local hint = { R * cos(ac), 0, R * sin(ac) }
+      local function add_t(a, b, c)
+        local n = G.normal_of({ v = v }, { a, b, c })
+        local mx = (v[a][1] + v[b][1] + v[c][1]) / 3 - hint[1]
+        local my = (v[a][2] + v[b][2] + v[c][2]) / 3 - hint[2]
+        local mz = (v[a][3] + v[b][3] + v[c][3]) / 3 - hint[3]
+        if n[1] * mx + n[2] * my + n[3] * mz < 0 then b, c = c, b end
+        f[#f + 1] = { a, b, c, col }
+      end
+      for j = 0, rings - 1 do
+        local jn = (j + 1) % rings
+        local i00 = s * rings + j + 1
+        local i10 = sn * rings + j + 1
+        local i11 = sn * rings + jn + 1
+        local i01 = s * rings + jn + 1
+        if s % 6 < 3 then
+          add_t(i00, i10, i11)
+          add_t(i00, i11, i01)
+        else
+          add_t(i00, i10, i01)
+          add_t(i10, i11, i01)
+        end
+      end
+    end
   else
     local rings, segs = 6, 12
     v[1] = { 0, 0.5, 0 }
@@ -1409,7 +1462,7 @@ function G.primitive(it, shape, centre, size, col, bone)
       end
     end
   end
-  if shape ~= "plane" then G.orient({ v = v, f = f }, { 0, 0, 0 }) end
+  if shape ~= "plane" and shape ~= "torus" then G.orient({ v = v, f = f }, { 0, 0, 0 }) end
   centre = centre or { 0, 0, 0 }
   local base, out = #it.v, {}
   for i, p in ipairs(v) do
@@ -1650,7 +1703,8 @@ function T.import_model(name, opts)
     if not e.glb then return nil, "no " .. e.name .. ".glb in /glb" end
     local nm = item_name(opts.name or e.name)
     local m, err = glb3d(T.GLB_DIR .. "/" .. e.name .. ".glb",
-                         { name = nm, height = opts.height or 2, faces = opts.faces or 0, sheet = opts.sheet or 256 })
+                         { name = nm, height = opts.height or 2, faces = opts.faces or 0, sheet = opts.sheet or 256,
+                           parts = opts.parts ~= false })
     if not m then return nil, err end
     local sheet
     if opts.texture and m.textured and m.texture then
@@ -2710,9 +2764,18 @@ function T.gizmo(cam, x, y)
   local cols, names = { 0xFF6060, 0x60E060, 0x6090FF }, { "x", "y", "z" }
   for k = 1, 3 do
     local dx, dy = cam.r[k], cam.u[k]
+    local tx, ty = x + dx * 24, y - dy * 24
     line(x, y, x + dx * 18, y - dy * 18, cols[k])
-    print(names[k], x + dx * 24 - 3, y - dy * 24 - 6, cols[k])
+    print(names[k], tx - 3, ty - 6, cols[k])
+    if U and U.zone then U.zone(tx - 6, ty - 6, 12, 12, "vaxis", k) end
   end
+end
+
+-- orthographic camera angle when clicking an axis label on the corner gizmo
+function T.gizmo_view_yaw_pitch(k)
+  if k == 1 then return -pi / 2, 0
+  elseif k == 2 then return 0, -1.5
+  else return 0, 0 end
 end
 
 function T.scr(p)
@@ -3840,6 +3903,29 @@ end
 
 local last_t = 0
 
+-- Searchable Command Palette (Ctrl+K or /) collecting active page + global commands.
+function T.open_palette()
+  local pg = A.pages[S.page]
+  local list = {}
+  local page_items = (pg and pg.palette_items and pg.palette_items()) or (pg and pg.menu_items and pg.menu_items()) or {}
+  for _, it in ipairs(page_items) do
+    if it and it ~= "-" then list[#list + 1] = it end
+  end
+  for _, id in ipairs(A.order) do
+    local p = A.pages[id]
+    list[#list + 1] = { "Page: " .. p.label, p.fkey }
+  end
+  for _, it in ipairs({
+    { "Undo", "^z" }, { "Redo", "^y" }, { "Save", "^s" }, { "Save as...", "^S" },
+    { "Open project...", "^o" }, { "Import a model (/bmm, /glb)", "^i" },
+    { "Export to /bmm", "^e" }, { "Try the game", "f5" }, { "Assistant", "f6" },
+    { "Menu", "esc" },
+  }) do
+    list[#list + 1] = it
+  end
+  U.palette(A.name .. " commands", list)
+end
+
 local function global_key(k)
   local pg = A.pages[S.page]
   local busy = pg and pg.modal and pg.modal()
@@ -3847,7 +3933,8 @@ local function global_key(k)
     if k == A.pages[id].fkey then go(id); return true end
   end
   -- the system's keys (the kernel's syskeys.c)
-  if k == "esc" and S.page ~= "menu" and not busy then go("menu"); return true
+  if k == "^k" or (k == "/" and not busy and S.page ~= "menu") then T.open_palette(); return true
+  elseif k == "esc" and S.page ~= "menu" and not busy then go("menu"); return true
   elseif k == "^s" then T.save_project(); return true
   elseif k == "^S" then T.save_as(); return true
   elseif k == "^o" and not busy then
@@ -3972,6 +4059,7 @@ function T.mouse_frame()
     list[#list + 1] = { "Import a model", "^i" }
     list[#list + 1] = { "Export to /bmm", "^e" }
     list[#list + 1] = { "Assistant", "f6" }
+    list[#list + 1] = { "Find command...", "^k" }
     list[#list + 1] = { "Menu", "esc" }
     U.menu(list)
   end
@@ -4041,6 +4129,7 @@ function T.run(app)
     if assist.update() then return end          -- the assistant has the keys
     T.picture_update()                          -- a model on its way from a picture
     if U.menu_update() then return end          -- the context menu has the input
+    if U.palette_update() then return end       -- the command palette has the input
     T.mouse_frame()
 
     while true do
@@ -4121,6 +4210,7 @@ function T.run(app)
     if choosing then draw_choose() end
     if input then draw_input() end
     assist.draw()                                -- the assistant's panel on top, if open
+    U.palette_draw()                             -- the command palette over the page
     U.menu_draw()                                -- the context menu over everything
   end
 end
@@ -4414,6 +4504,853 @@ function T.tiled_apply(res, mode)
   end
   for c, bits in pairs(res.flags) do fset(c, fget(c) | bits) end
   return w, h, #list
+end
+
+----------------------------------------------------------------- Sculta-inspired G tools (clean-room)
+
+-- 2D screen vectors for world axes X, Y, Z from camera basis (zero project3d calls).
+function G.gizmo_axes_2d(cx, cy, cam, len)
+  len = len or 26
+  if not cam or not cam.r or not cam.u then return nil end
+  local cols, names = { 0xFF6060, 0x60E060, 0x6090FF }, { "x", "y", "z" }
+  local out = {}
+  for k = 1, 3 do
+    local dx, dy = cam.r[k], -cam.u[k]
+    local m = math.sqrt(dx * dx + dy * dy)
+    local sx, sy = dx, dy
+    if m > 1e-4 then sx, sy = dx / m * len, dy / m * len end
+    out[k] = { k = k, dx = sx, dy = sy, ux = m > 1e-4 and dx / m or 0, uy = m > 1e-4 and dy / m or 0,
+               x1 = cx + sx, y1 = cy + sy, col = cols[k], name = names[k], len = m }
+  end
+  return out
+end
+
+function G.gizmo_pick_axis(cx, cy, cam, mx, my, len, tol)
+  tol = tol or 7
+  local axes = G.gizmo_axes_2d(cx, cy, cam, len)
+  if not axes then return nil end
+  local best, bd = nil, tol
+  for _, a in ipairs(axes) do
+    if a.len > 0.12 then
+      local vx, vy = a.x1 - cx, a.y1 - cy
+      local l2 = vx * vx + vy * vy
+      if l2 > 4 then
+        local t = clamp(((mx - cx) * vx + (my - cy) * vy) / l2, 0.2, 1.25)
+        local px, py = cx + vx * t, cy + vy * t
+        local d = math.sqrt((mx - px) * (mx - px) + (my - py) * (my - py))
+        if d < bd then best, bd = a.k, d end
+      end
+    end
+  end
+  return best, axes
+end
+
+-- Visible bounding box helper
+local function g_bounds(it, vs)
+  local lo, hi = { 1e30, 1e30, 1e30 }, { -1e30, -1e30, -1e30 }
+  local any = false
+  local list = vs
+  if not list then
+    list = {}
+    for i = 1, #it.v do if not (it.hid and it.hid[i]) then list[#list + 1] = i end end
+  end
+  for _, i in ipairs(list) do
+    local p = it.v[i]
+    if p then
+      any = true
+      for k = 1, 3 do
+        if p[k] < lo[k] then lo[k] = p[k] end
+        if p[k] > hi[k] then hi[k] = p[k] end
+      end
+    end
+  end
+  if not any then return { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 } end
+  return lo, hi, { hi[1] - lo[1], hi[2] - lo[2], hi[3] - lo[3] }
+end
+
+local function g_edge_map(it)
+  local em = {}
+  for fi, f in ipairs(it.f) do
+    if not G.face_hidden(it, f) then
+      for k = 1, 3 do
+        local a, b = f[k], f[k % 3 + 1]
+        local key = G.edge_key(a, b)
+        local e = em[key]
+        if not e then e = { key = key, a = math.min(a, b), b = math.max(a, b), fs = {} }; em[key] = e end
+        e.fs[#e.fs + 1] = fi
+      end
+    end
+  end
+  return em
+end
+
+-- Semantic edge selectors (Sculta-inspired).
+function G.select_edges(it, kind, arg, cur_se)
+  local em = g_edge_map(it)
+  local lo, hi, sz = g_bounds(it)
+  local tol_y = math.max(0.01, sz[2] * 0.15)
+  local out, set = {}, {}
+  local function add(k) if not set[k] then set[k] = true; out[#out + 1] = k end end
+  if kind == "loop" then
+    local start = {}
+    if cur_se then for k in pairs(cur_se) do start[#start + 1] = k end end
+    if #start == 0 then return out, set end
+    local vadj = {}
+    for _, e in pairs(em) do
+      for _, v in ipairs({ e.a, e.b }) do
+        if not vadj[v] then vadj[v] = {} end
+        vadj[v][#vadj[v] + 1] = e
+      end
+    end
+    for _, sk in ipairs(start) do
+      local se = em[sk]
+      if se then
+        add(sk)
+        for _, dir_end in ipairs({ { se.a, se.b }, { se.b, se.a } }) do
+          local prev_v, cur_v = dir_end[1], dir_end[2]
+          for _ = 1, 256 do
+            local inc = vadj[cur_v]
+            if not inc or #inc < 2 then break end
+            local p0, p1 = it.v[prev_v], it.v[cur_v]
+            local dx, dy, dz = p1[1] - p0[1], p1[2] - p0[2], p1[3] - p0[3]
+            local dl = math.sqrt(dx * dx + dy * dy + dz * dz)
+            if dl < 1e-8 then break end
+            dx, dy, dz = dx / dl, dy / dl, dz / dl
+            local best_e, best_v, best_dot = nil, nil, 0.35
+            for _, ne in ipairs(inc) do
+              if not set[ne.key] then
+                local nv = ne.a == cur_v and ne.b or ne.a
+                local p2 = it.v[nv]
+                local qx, qy, qz = p2[1] - p1[1], p2[2] - p1[2], p2[3] - p1[3]
+                local ql = math.sqrt(qx * qx + qy * qy + qz * qz)
+                if ql > 1e-8 then
+                  local dp = (dx * qx + dy * qy + dz * qz) / ql
+                  if dp > best_dot then best_dot, best_e, best_v = dp, ne, nv end
+                end
+              end
+            end
+            if not best_e then break end
+            add(best_e.key)
+            prev_v, cur_v = cur_v, best_v
+          end
+        end
+      end
+    end
+    return out, set
+  end
+  local cos_lim = math.cos(math.rad(arg or 45))
+  for k, e in pairs(em) do
+    local pa, pb = it.v[e.a], it.v[e.b]
+    local dx, dy, dz = pb[1] - pa[1], pb[2] - pa[2], pb[3] - pa[3]
+    local ln = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if kind == "boundary" then
+      if #e.fs == 1 then add(k) end
+    elseif kind == "non_manifold" then
+      if #e.fs > 2 then add(k) end
+    elseif kind == "sharp" then
+      if #e.fs == 2 then
+        local n1 = G.unit(G.normal_of(it, it.f[e.fs[1]]))
+        local n2 = G.unit(G.normal_of(it, it.f[e.fs[2]]))
+        if V.dot(n1, n2) < cos_lim then add(k) end
+      end
+    elseif kind == "top_rim" then
+      if pa[2] >= hi[2] - tol_y and pb[2] >= hi[2] - tol_y then add(k) end
+    elseif kind == "bottom_rim" then
+      if pa[2] <= lo[2] + tol_y and pb[2] <= lo[2] + tol_y then add(k) end
+    elseif kind == "vertical" then
+      if ln > 1e-6 and math.abs(dy) / ln >= 0.85 then add(k) end
+    elseif kind == "horizontal" then
+      if ln > 1e-6 and math.abs(dy) / ln <= 0.2 then add(k) end
+    end
+  end
+  table.sort(out)
+  return out, set
+end
+
+-- Semantic face selectors (Sculta-inspired).
+function G.select_faces(it, kind, arg, cur_sf, cur_col)
+  local out = {}
+  if kind == "coplanar" then
+    local seeds = {}
+    if cur_sf then for fi in pairs(cur_sf) do if it.f[fi] and not G.face_hidden(it, it.f[fi]) then seeds[#seeds + 1] = fi end end end
+    if #seeds == 0 then return out end
+    local em = g_edge_map(it)
+    local cos_lim = math.cos(math.rad(arg or 15))
+    local seen, q, qi = {}, {}, 1
+    for _, s in ipairs(seeds) do seen[s] = true; q[#q + 1] = s; out[#out + 1] = s end
+    while qi <= #q do
+      local fi = q[qi]; qi = qi + 1
+      local f = it.f[fi]
+      local n1 = G.unit(G.normal_of(it, f))
+      for k = 1, 3 do
+        local e = em[G.edge_key(f[k], f[k % 3 + 1])]
+        if e then
+          for _, nf in ipairs(e.fs) do
+            if not seen[nf] then
+              local n2 = G.unit(G.normal_of(it, it.f[nf]))
+              if V.dot(n1, n2) >= cos_lim then
+                seen[nf] = true; q[#q + 1] = nf; out[#out + 1] = nf
+              end
+            end
+          end
+        end
+      end
+    end
+    table.sort(out)
+    return out
+  end
+  local match_col = cur_col
+  if kind == "colour" and cur_sf then
+    for fi in pairs(cur_sf) do
+      if it.f[fi] then match_col = it.f[fi][4]; break end
+    end
+  end
+  for fi, f in ipairs(it.f) do
+    if not G.face_hidden(it, f) then
+      local n = G.unit(G.normal_of(it, f))
+      local ok = false
+      if kind == "top" then ok = n[2] > 0.7
+      elseif kind == "bottom" then ok = n[2] < -0.7
+      elseif kind == "front" then ok = n[3] < -0.7
+      elseif kind == "back" then ok = n[3] > 0.7
+      elseif kind == "left" then ok = n[1] > 0.7
+      elseif kind == "right" then ok = n[1] < -0.7
+      elseif kind == "sides" then ok = math.abs(n[2]) <= 0.35
+      elseif kind == "colour" then ok = (f[4] == match_col)
+      elseif kind == "all" then ok = true end
+      if ok then out[#out + 1] = fi end
+    end
+  end
+  return out
+end
+
+-- Non-interactive face extrusion along the average normal of fs.
+function G.extrude_faces(it, fs, dist)
+  dist = dist or 0.5
+  if not fs or #fs == 0 then return {}, {} end
+  local edges, copy, nrm = {}, {}, { 0, 0, 0 }
+  for _, fi in ipairs(fs) do
+    local f = it.f[fi]
+    if f then
+      local fn = G.unit(G.normal_of(it, f))
+      nrm[1], nrm[2], nrm[3] = nrm[1] + fn[1], nrm[2] + fn[2], nrm[3] + fn[3]
+      for k = 1, 3 do
+        local key = G.edge_key(f[k], f[k % 3 + 1])
+        edges[key] = (edges[key] or 0) + 1
+      end
+    end
+  end
+  nrm = G.unit(nrm)
+  local new_vs = {}
+  for _, fi in ipairs(fs) do
+    local f = it.f[fi]
+    if f then
+      for k = 1, 3 do
+        local vi = f[k]
+        if not copy[vi] then
+          local p = it.v[vi]
+          copy[vi] = G.add_vertex(it, { p[1] + nrm[1] * dist, p[2] + nrm[2] * dist, p[3] + nrm[3] * dist }, vi)
+          new_vs[#new_vs + 1] = copy[vi]
+        end
+      end
+    end
+  end
+  for _, fi in ipairs(fs) do
+    local f = it.f[fi]
+    if f then
+      local u = f[5]
+      for k = 1, 3 do
+        local k2 = k % 3 + 1
+        local a, b = f[k], f[k2]
+        if edges[G.edge_key(a, b)] == 1 then
+          local ua, ub = u and { u[k * 2 - 1], u[k * 2] }, u and { u[k2 * 2 - 1], u[k2 * 2] }
+          it.f[#it.f + 1] = { a, b, copy[b], f[4], u and { ua[1], ua[2], ub[1], ub[2], ub[1], ub[2] } or nil }
+          it.f[#it.f + 1] = { a, copy[b], copy[a], f[4], u and { ua[1], ua[2], ub[1], ub[2], ua[1], ua[2] } or nil }
+        end
+      end
+    end
+  end
+  local cap = {}
+  for _, fi in ipairs(fs) do
+    local f = it.f[fi]
+    if f then
+      for k = 1, 3 do f[k] = copy[f[k]] end
+      cap[#cap + 1] = fi
+    end
+  end
+  return cap, new_vs
+end
+
+-- Face inset per connected component of fs. amt in 0.05..0.85, depth along average normal.
+function G.inset(it, fs, amt, depth)
+  if not fs or #fs == 0 then return {}, 0 end
+  amt = clamp(amt or 0.25, 0.05, 0.85)
+  depth = depth or 0
+  local sel = {}
+  for _, fi in ipairs(fs) do if it.f[fi] then sel[fi] = true end end
+  local e2f = {}
+  for fi in pairs(sel) do
+    local f = it.f[fi]
+    for k = 1, 3 do
+      local key = G.edge_key(f[k], f[k % 3 + 1])
+      if not e2f[key] then e2f[key] = {} end
+      e2f[key][#e2f[key] + 1] = fi
+    end
+  end
+  local seen, added_v, inner = {}, 0, {}
+  for _, start in ipairs(fs) do
+    if sel[start] and not seen[start] then
+      local comp, q, qi = {}, { start }, 1
+      seen[start] = true
+      while qi <= #q do
+        local fi = q[qi]; qi = qi + 1
+        comp[#comp + 1] = fi
+        local f = it.f[fi]
+        for k = 1, 3 do
+          local list = e2f[G.edge_key(f[k], f[k % 3 + 1])]
+          for _, nf in ipairs(list or {}) do
+            if not seen[nf] then seen[nf] = true; q[#q + 1] = nf end
+          end
+        end
+      end
+      local ec, verts, csum, nsum, nv = {}, {}, { 0, 0, 0 }, { 0, 0, 0 }, 0
+      for _, fi in ipairs(comp) do
+        local f = it.f[fi]
+        local fn = G.unit(G.normal_of(it, f))
+        nsum[1], nsum[2], nsum[3] = nsum[1] + fn[1], nsum[2] + fn[2], nsum[3] + fn[3]
+        for k = 1, 3 do
+          local a = f[k]
+          local key = G.edge_key(a, f[k % 3 + 1])
+          ec[key] = (ec[key] or 0) + 1
+          if not verts[a] then
+            verts[a] = true
+            local p = it.v[a]
+            csum[1], csum[2], csum[3] = csum[1] + p[1], csum[2] + p[2], csum[3] + p[3]
+            nv = nv + 1
+          end
+        end
+      end
+      if nv == 0 then goto next_comp end
+      local cen = { csum[1] / nv, csum[2] / nv, csum[3] / nv }
+      local nrm = G.unit(nsum)
+      local map, uv_sum, uv_n = {}, { 0, 0 }, 0
+      for _, fi in ipairs(comp) do
+        local u = it.f[fi][5]
+        if u then
+          for k = 1, 3 do
+            uv_sum[1] = uv_sum[1] + u[k * 2 - 1]
+            uv_sum[2] = uv_sum[2] + u[k * 2]
+            uv_n = uv_n + 1
+          end
+        end
+      end
+      local uvc = uv_n > 0 and { uv_sum[1] / uv_n, uv_sum[2] / uv_n } or nil
+      local function get_in(vi)
+        if not map[vi] then
+          local p = it.v[vi]
+          map[vi] = G.add_vertex(it, {
+            p[1] + (cen[1] - p[1]) * amt + nrm[1] * depth,
+            p[2] + (cen[2] - p[2]) * amt + nrm[2] * depth,
+            p[3] + (cen[3] - p[3]) * amt + nrm[3] * depth,
+          }, vi)
+          added_v = added_v + 1
+        end
+        return map[vi]
+      end
+      for _, fi in ipairs(comp) do
+        local f = it.f[fi]
+        local u = f[5]
+        for k = 1, 3 do
+          local k2 = k % 3 + 1
+          local a, b = f[k], f[k2]
+          if ec[G.edge_key(a, b)] == 1 then
+            local ia, ib = get_in(a), get_in(b)
+            local u1, u2, ui1, ui2
+            if u and uvc then
+              u1 = { u[k * 2 - 1], u[k * 2] }
+              u2 = { u[k2 * 2 - 1], u[k2 * 2] }
+              ui1 = { u1[1] + (uvc[1] - u1[1]) * amt, u1[2] + (uvc[2] - u1[2]) * amt }
+              ui2 = { u2[1] + (uvc[1] - u2[1]) * amt, u2[2] + (uvc[2] - u2[2]) * amt }
+            end
+            it.f[#it.f + 1] = { a, b, ib, f[4], u1 and { u1[1], u1[2], u2[1], u2[2], ui2[1], ui2[2] } or nil }
+            it.f[#it.f + 1] = { a, ib, ia, f[4], u1 and { u1[1], u1[2], ui2[1], ui2[2], ui1[1], ui1[2] } or nil }
+          end
+        end
+      end
+      for _, fi in ipairs(comp) do
+        local f = it.f[fi]
+        local u = f[5]
+        for k = 1, 3 do
+          f[k] = get_in(f[k])
+          if u and uvc then
+            u[k * 2 - 1] = u[k * 2 - 1] + (uvc[1] - u[k * 2 - 1]) * amt
+            u[k * 2] = u[k * 2] + (uvc[2] - u[k * 2]) * amt
+          end
+        end
+        inner[#inner + 1] = fi
+      end
+      ::next_comp::
+    end
+  end
+  return inner, added_v
+end
+
+-- Solidify / Shell: offsets a duplicate surface inward by thickness and stitches boundary rims.
+function G.shell(it, thickness, fs)
+  thickness = thickness or 0.1
+  if math.abs(thickness) < 1e-6 then return { added_v = 0, added_f = 0, rims = 0 } end
+  local target = fs
+  if not target or #target == 0 then
+    target = {}
+    for fi, f in ipairs(it.f) do if not G.face_hidden(it, f) then target[#target + 1] = fi end end
+  end
+  if #target == 0 then return { added_v = 0, added_f = 0, rims = 0 } end
+  local vn, ec, copy = {}, {}, {}
+  for _, fi in ipairs(target) do
+    local f = it.f[fi]
+    if f then
+      local n = G.unit(G.normal_of(it, f))
+      for k = 1, 3 do
+        local vi = f[k]
+        local acc = vn[vi]
+        if not acc then acc = { 0, 0, 0 }; vn[vi] = acc end
+        acc[1], acc[2], acc[3] = acc[1] + n[1], acc[2] + n[2], acc[3] + n[3]
+        local key = G.edge_key(vi, f[k % 3 + 1])
+        ec[key] = (ec[key] or 0) + 1
+      end
+    end
+  end
+  local added_v = 0
+  for vi, acc in pairs(vn) do
+    local n = G.unit(acc)
+    local p = it.v[vi]
+    copy[vi] = G.add_vertex(it, { p[1] - n[1] * thickness, p[2] - n[2] * thickness, p[3] - n[3] * thickness }, vi)
+    added_v = added_v + 1
+  end
+  local added_f, rims = 0, 0
+  for _, fi in ipairs(target) do
+    local f = it.f[fi]
+    if f then
+      local u = f[5]
+      local nu = u and { u[1], u[2], u[5], u[6], u[3], u[4] } or nil
+      it.f[#it.f + 1] = { copy[f[1]], copy[f[3]], copy[f[2]], f[4], nu }
+      added_f = added_f + 1
+      for k = 1, 3 do
+        local k2 = k % 3 + 1
+        local a, b = f[k], f[k2]
+        if ec[G.edge_key(a, b)] == 1 then
+          it.f[#it.f + 1] = { a, copy[a], copy[b], f[4] }
+          it.f[#it.f + 1] = { a, copy[b], b, f[4] }
+          added_f = added_f + 2
+          rims = rims + 1
+        end
+      end
+    end
+  end
+  return { added_v = added_v, added_f = added_f, rims = rims }
+end
+
+-- Revolve / Lathe a 2D profile {{r, y}, ...} around Y axis with segs sides (outward normals).
+function G.revolve(it, profile, segs, col, bone)
+  if not profile or #profile < 2 then return {} end
+  segs = clamp(round(segs or 12), 3, 32)
+  col = col or 0xA0A8B8
+  local rings, out = {}, {}
+  local function addv(x, y, z)
+    local id = #it.v + 1
+    it.v[id] = { x, y, z }
+    if it.vb then it.vb[id] = bone or 0 end
+    out[#out + 1] = id
+    return id
+  end
+  for i, pt in ipairs(profile) do
+    local r, y = math.max(0, pt[1]), pt[2]
+    if r <= 1e-5 then
+      rings[i] = { pole = addv(0, y, 0), r = 0, y = y }
+    else
+      local row = { r = r, y = y }
+      for s = 0, segs - 1 do
+        local a = s / segs * 2 * pi
+        row[s + 1] = addv(r * cos(a), y, r * sin(a))
+      end
+      rings[i] = row
+    end
+  end
+  local function emit(a, b, c, dr, dy)
+    local n = G.normal_of(it, { a, b, c })
+    if math.abs(dy) >= math.abs(dr) then
+      local mx = (it.v[a][1] + it.v[b][1] + it.v[c][1]) / 3
+      local mz = (it.v[a][3] + it.v[b][3] + it.v[c][3]) / 3
+      if n[1] * mx + n[3] * mz < 0 then b, c = c, b end
+    else
+      local want_y = dr > 0 and -1 or 1
+      if n[2] * want_y < 0 then b, c = c, b end
+    end
+    it.f[#it.f + 1] = { a, b, c, col }
+  end
+  for i = 1, #rings - 1 do
+    local r0, r1 = rings[i], rings[i + 1]
+    local dr, dy = r1.r - r0.r, r1.y - r0.y
+    for s = 0, segs - 1 do
+      local sn = (s + 1) % segs
+      if r0.pole and not r1.pole then
+        emit(r0.pole, r1[s + 1], r1[sn + 1], dr, dy)
+      elseif r1.pole and not r0.pole then
+        emit(r1.pole, r0[sn + 1], r0[s + 1], dr, dy)
+      elseif not r0.pole and not r1.pole then
+        emit(r0[s + 1], r1[s + 1], r1[sn + 1], dr, dy)
+        emit(r0[s + 1], r1[sn + 1], r0[sn + 1], dr, dy)
+      end
+    end
+  end
+  return out
+end
+
+-- Linear array copy of fs (or all visible faces).
+function G.array_linear(it, fs, count, dx, dy, dz)
+  count = clamp(round(count or 2), 2, 32)
+  local src = fs
+  if not src or #src == 0 then
+    src = {}
+    for fi, f in ipairs(it.f) do if not G.face_hidden(it, f) then src[#src + 1] = fi end end
+  end
+  local snap_f = { table.unpack(src) }
+  local added = {}
+  for c = 1, count - 1 do
+    local ox, oy, oz = (dx or 0) * c, (dy or 0) * c, (dz or 0) * c
+    local map = {}
+    for _, fi in ipairs(snap_f) do
+      local f = it.f[fi]
+      if f then
+        local g = { 0, 0, 0, f[4], f[5] and { table.unpack(f[5]) } or nil }
+        for k = 1, 3 do
+          local vi = f[k]
+          if not map[vi] then
+            local p = it.v[vi]
+            map[vi] = G.add_vertex(it, { p[1] + ox, p[2] + oy, p[3] + oz }, vi)
+          end
+          g[k] = map[vi]
+        end
+        it.f[#it.f + 1] = g
+        added[#added + 1] = #it.f
+      end
+    end
+  end
+  return added
+end
+
+-- Radial array copy of fs (or all visible faces) around axis (1=x, 2=y, 3=z).
+function G.array_radial(it, fs, count, axis, centre)
+  count = clamp(round(count or 4), 2, 32)
+  axis = axis or 2
+  centre = centre or { 0, 0, 0 }
+  local src = fs
+  if not src or #src == 0 then
+    src = {}
+    for fi, f in ipairs(it.f) do if not G.face_hidden(it, f) then src[#src + 1] = fi end end
+  end
+  local snap_f = { table.unpack(src) }
+  local added = {}
+  for c = 1, count - 1 do
+    local a = c / count * 2 * pi
+    local ca, sa = cos(a), sin(a)
+    local map = {}
+    for _, fi in ipairs(snap_f) do
+      local f = it.f[fi]
+      if f then
+        local g = { 0, 0, 0, f[4], f[5] and { table.unpack(f[5]) } or nil }
+        for k = 1, 3 do
+          local vi = f[k]
+          if not map[vi] then
+            local p = it.v[vi]
+            local x, y, z = p[1] - centre[1], p[2] - centre[2], p[3] - centre[3]
+            local rx, ry, rz = x, y, z
+            if axis == 1 then ry, rz = y * ca - z * sa, y * sa + z * ca
+            elseif axis == 2 then rx, rz = x * ca + z * sa, -x * sa + z * ca
+            else rx, ry = x * ca - y * sa, x * sa + y * ca end
+            map[vi] = G.add_vertex(it, { centre[1] + rx, centre[2] + ry, centre[3] + rz }, vi)
+          end
+          g[k] = map[vi]
+        end
+        it.f[#it.f + 1] = g
+        added[#added + 1] = #it.f
+      end
+    end
+  end
+  return added
+end
+
+-- Ground vs (or all visible vertices) so lowest Y rests on y0 (default 0).
+function G.ground(it, vs, y0)
+  y0 = y0 or 0
+  local list = vs
+  if not list or #list == 0 then
+    list = {}
+    for i = 1, #it.v do if not (it.hid and it.hid[i]) then list[#list + 1] = i end end
+  end
+  if #list == 0 then return 0 end
+  local lo = g_bounds(it, list)
+  local dy = y0 - lo[2]
+  for _, i in ipairs(list) do it.v[i][2] = it.v[i][2] + dy end
+  return dy
+end
+
+-- Place vs onto the highest unselected vertex overlapping in XZ (or overall unselected top).
+function G.place_on(it, vs)
+  if not vs or #vs == 0 then return 0 end
+  local sel = {}
+  for _, i in ipairs(vs) do sel[i] = true end
+  local lo, hi = g_bounds(it, vs)
+  local top_ov, top_all, any_ov, any_all = -1e30, -1e30, false, false
+  for i, p in ipairs(it.v) do
+    if not sel[i] and not (it.hid and it.hid[i]) then
+      any_all = true
+      if p[2] > top_all then top_all = p[2] end
+      if p[1] >= lo[1] - 1e-4 and p[1] <= hi[1] + 1e-4 and p[3] >= lo[3] - 1e-4 and p[3] <= hi[3] + 1e-4 then
+        any_ov = true
+        if p[2] > top_ov then top_ov = p[2] end
+      end
+    end
+  end
+  if not any_all then return G.ground(it, vs, 0) end
+  local target_y = any_ov and top_ov or top_all
+  local dy = target_y - lo[2]
+  for _, i in ipairs(vs) do it.v[i][2] = it.v[i][2] + dy end
+  return dy
+end
+
+-- Diagnostic boundary and non-manifold edge lists for linting overlay.
+function G.lint_edges(it)
+  local em = g_edge_map(it)
+  local open, nm = {}, {}
+  for _, e in pairs(em) do
+    if #e.fs == 1 then open[#open + 1] = { e.a, e.b }
+    elseif #e.fs > 2 then nm[#nm + 1] = { e.a, e.b } end
+  end
+  return { open = open, non_manifold = nm, n_open = #open, n_nm = #nm }
+end
+
+-- Cross-section segments where visible triangles intersect the plane z = plane_z.
+function G.section_segments(it, plane_z)
+  plane_z = plane_z or 0
+  local segs = {}
+  for _, f in ipairs(it.f) do
+    if not G.face_hidden(it, f) then
+      local pts = {}
+      for k = 1, 3 do
+        local a, b = it.v[f[k]], it.v[f[k % 3 + 1]]
+        local da, db = a[3] - plane_z, b[3] - plane_z
+        if (da < 0 and db > 0) or (da > 0 and db < 0) then
+          local t = da / (da - db)
+          pts[#pts + 1] = { a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, plane_z }
+        elseif math.abs(da) < 1e-6 then
+          pts[#pts + 1] = { a[1], a[2], plane_z }
+        end
+      end
+      if #pts >= 2 then segs[#segs + 1] = { pts[1], pts[2] } end
+    end
+  end
+  return segs
+end
+
+-- Sculta-style mesh invariants report.
+function G.invariants(it)
+  local em = {}
+  local deg, vol = 0, 0
+  for _, f in ipairs(it.f) do
+    local a, b, c = f[1], f[2], f[3]
+    if a == b or b == c or c == a then
+      deg = deg + 1
+    else
+      local n = G.normal_of(it, f)
+      if n[1] * n[1] + n[2] * n[2] + n[3] * n[3] < 1e-16 then deg = deg + 1 end
+      local p1, p2, p3 = it.v[a], it.v[b], it.v[c]
+      vol = vol + (p1[1] * (p2[2] * p3[3] - p2[3] * p3[2])
+                 + p2[1] * (p3[2] * p1[3] - p3[3] * p1[2])
+                 + p3[1] * (p1[2] * p2[3] - p1[3] * p2[2])) / 6
+      for k = 1, 3 do
+        local u, v = f[k], f[k % 3 + 1]
+        local key = G.edge_key(u, v)
+        local e = em[key]
+        if not e then e = { count = 0, dir = 0 }; em[key] = e end
+        e.count = e.count + 1
+        e.dir = e.dir + (u < v and 1 or -1)
+      end
+    end
+  end
+  local bnd, nm, consistent = 0, 0, true
+  for _, e in pairs(em) do
+    if e.count == 1 then bnd = bnd + 1
+    elseif e.count > 2 then nm = nm + 1; consistent = false
+    elseif e.dir ~= 0 then consistent = false end
+  end
+  local lo, hi, sz = g_bounds(it)
+  local pieces = G.pieces(it)
+  return {
+    verts = #it.v,
+    faces = #it.f,
+    pieces = #pieces,
+    boundary_edges = bnd,
+    non_manifold_edges = nm,
+    degenerate_faces = deg,
+    consistent_winding = consistent,
+    watertight = (#it.f > 0 and bnd == 0 and nm == 0 and consistent and deg == 0),
+    volume = vol,
+    bbox = { lo = lo, hi = hi, size = sz },
+  }
+end
+
+-- Mesh Doctor: weld, drop degenerate/duplicate faces, harmonize winding, fill closed holes.
+function G.repair(it, opts)
+  opts = opts or {}
+  local tol = opts.weld_tol or 1e-4
+  local inv_tol = tol > 0 and (1 / tol) or 0
+  local welded, dropped, flipped, filled = 0, 0, 0, 0
+  if tol > 0 and #it.v > 0 then
+    local seen, map = {}, {}
+    for i, p in ipairs(it.v) do
+      local bx = round(p[1] * inv_tol)
+      local by = round(p[2] * inv_tol)
+      local bz = round(p[3] * inv_tol)
+      local bone = (not opts.ignore_bones and it.vb) and (it.vb[i] or 0) or 0
+      local key = bx .. ":" .. by .. ":" .. bz .. ":" .. bone
+      if seen[key] then map[i] = seen[key]; welded = welded + 1 else seen[key] = i end
+    end
+    if welded > 0 then
+      for _, f in ipairs(it.f) do
+        for k = 1, 3 do f[k] = map[f[k]] or f[k] end
+      end
+    end
+  end
+  local keep, fseen = {}, {}
+  for _, f in ipairs(it.f) do
+    local a, b, c = f[1], f[2], f[3]
+    if a == b or b == c or c == a then
+      dropped = dropped + 1
+    else
+      local n = G.normal_of(it, f)
+      if n[1] * n[1] + n[2] * n[2] + n[3] * n[3] < 1e-16 then
+        dropped = dropped + 1
+      else
+        local s = { a, b, c }
+        table.sort(s)
+        local dk = s[1] .. ":" .. s[2] .. ":" .. s[3]
+        if fseen[dk] then dropped = dropped + 1 else fseen[dk] = true; keep[#keep + 1] = f end
+      end
+    end
+  end
+  it.f = keep
+  if opts.fix_winding ~= false and #it.f > 0 then
+    local em = {}
+    for fi, f in ipairs(it.f) do
+      for k = 1, 3 do
+        local u, v = f[k], f[k % 3 + 1]
+        local key = G.edge_key(u, v)
+        if not em[key] then em[key] = {} end
+        em[key][#em[key] + 1] = { fi = fi }
+      end
+    end
+    local seen = {}
+    for start = 1, #it.f do
+      if not seen[start] then
+        local comp, q, qi = {}, { start }, 1
+        seen[start] = true
+        while qi <= #q do
+          local fi = q[qi]; qi = qi + 1
+          comp[#comp + 1] = fi
+          local f = it.f[fi]
+          for k = 1, 3 do
+            local u, v = f[k], f[k % 3 + 1]
+            local fwd = (u < v)
+            local adj = em[G.edge_key(u, v)]
+            if adj and #adj == 2 then
+              local other = adj[1].fi == fi and adj[2] or adj[1]
+              if not seen[other.fi] then
+                local of = it.f[other.fi]
+                local ofwd = false
+                for ok = 1, 3 do
+                  local ou, ov = of[ok], of[ok % 3 + 1]
+                  if G.edge_key(ou, ov) == G.edge_key(u, v) then ofwd = (ou < ov); break end
+                end
+                if ofwd == fwd then G.flip(of); flipped = flipped + 1 end
+                seen[other.fi] = true
+                q[#q + 1] = other.fi
+              end
+            end
+          end
+        end
+        local vol = 0
+        for _, fi in ipairs(comp) do
+          local f = it.f[fi]
+          local p1, p2, p3 = it.v[f[1]], it.v[f[2]], it.v[f[3]]
+          vol = vol + (p1[1] * (p2[2] * p3[3] - p2[3] * p3[2])
+                     + p2[1] * (p3[2] * p1[3] - p3[3] * p1[2])
+                     + p3[1] * (p1[2] * p2[3] - p1[3] * p2[2])) / 6
+        end
+        if vol < 0 then
+          for _, fi in ipairs(comp) do G.flip(it.f[fi]); flipped = flipped + 1 end
+        end
+      end
+    end
+  end
+  if opts.fill_holes ~= false and #it.f > 0 then
+    local em = {}
+    for fi, f in ipairs(it.f) do
+      for k = 1, 3 do
+        local u, v = f[k], f[k % 3 + 1]
+        local key = G.edge_key(u, v)
+        if not em[key] then em[key] = { u = u, v = v, fi = fi, count = 0 } end
+        em[key].count = em[key].count + 1
+      end
+    end
+    local nxt, col_of, used = {}, {}, {}
+    for _, e in pairs(em) do
+      if e.count == 1 then
+        local a, b = e.v, e.u
+        if not nxt[a] then nxt[a] = {} end
+        nxt[a][#nxt[a] + 1] = b
+        col_of[a .. ":" .. b] = it.f[e.fi][4]
+      end
+    end
+    for start, outs in pairs(nxt) do
+      for _, nb in ipairs(outs) do
+        local ek = start .. ":" .. nb
+        if not used[ek] then
+          local loop, cur = { start }, nb
+          used[ek] = true
+          local closed = false
+          for _ = 1, 32 do
+            if cur == start then closed = true; break end
+            loop[#loop + 1] = cur
+            local cand = nxt[cur]
+            local next_v
+            if cand then
+              for _, c in ipairs(cand) do
+                if not used[cur .. ":" .. c] then next_v = c; break end
+              end
+            end
+            if not next_v then break end
+            used[cur .. ":" .. next_v] = true
+            cur = next_v
+          end
+          if closed and #loop >= 3 then
+            local col = col_of[ek] or 0xA0A8B8
+            for i = 2, #loop - 1 do
+              it.f[#it.f + 1] = { loop[1], loop[i], loop[i + 1], col }
+              filled = filled + 1
+            end
+          end
+        end
+      end
+    end
+  end
+  G.compact(it)
+  local inv = G.invariants(it)
+  if opts.fix_winding ~= false and inv.watertight and inv.volume < 0 then
+    for _, f in ipairs(it.f) do G.flip(f); flipped = flipped + 1 end
+    inv = G.invariants(it)
+  end
+  return { welded = welded, dropped = dropped, flipped = flipped, filled = filled, inv = inv }
 end
 
 return T

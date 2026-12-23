@@ -31,11 +31,14 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: test_glb IN.glb [--faces N] [--height H] [--limit] [--out PREFIX]\n");
         return 2;
     }
-    glb_opts_t o = { 2.0f, 0, 256, 0 };
+    glb_opts_t o = { 2.0f, 0, 256, 0, 0 };
     const char *prefix = NULL;
     for (int i = 2; i < argc; i += 2) {
         if (!strcmp(argv[i], "--limit")) {      /* only the format's limits, as glb3d() */
             o.format_limit = 1;
+            i--;
+        } else if (!strcmp(argv[i], "--parts")) {
+            o.keep_parts = 1;
             i--;
         } else if (i + 1 >= argc) {
             break;

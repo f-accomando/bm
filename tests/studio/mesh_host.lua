@@ -3395,5 +3395,104 @@ do
   E.project3d = p0
 end
 
+-- Wave 1 (Packages A + B): Command Palette, gizmo, diagnostics, quad view, semantic selectors,
+-- inset, shell, cone/torus, revolve, array, ground/place_on, invariants, repair
+do
+  local G = E.require("bm3d").G
+  local function mkcube()
+    local it = { v = {}, f = {} }
+    G.primitive(it, "cube", { 0, 0, 0 }, 1, 0x8090A0)
+    return it
+  end
+  -- Cone and Torus primitives are closed & watertight
+  local cn = { v = {}, f = {} }; G.primitive(cn, "cone", { 0, 0, 0 }, 1, 0xC08060)
+  check(G.invariants(cn).watertight and G.invariants(cn).volume > 0, "primitive cone: watertight positive volume")
+  local tr = { v = {}, f = {} }; G.primitive(tr, "torus", { 0, 0, 0 }, 1, 0x60A0C0)
+  local tri_inv = G.invariants(tr)
+  check(tri_inv.watertight and tri_inv.volume > 0, "primitive torus: watertight positive volume (n_f=" .. tri_inv.faces .. ", b=" .. tri_inv.boundary_edges .. ", c=" .. tostring(tri_inv.consistent_winding) .. ", v=" .. string.format("%.3f", tri_inv.volume) .. ")")
+
+  -- Semantic selectors
+  local cb = mkcube()
+  check(#G.select_faces(cb, "top") == 2 and #G.select_faces(cb, "bottom") == 2 and #G.select_faces(cb, "sides") == 8,
+        "select_faces: top/bottom/sides on cube")
+  check(#G.select_edges(cb, "sharp", 45) == 12, "select_edges: 12 sharp edges on cube")
+  check(#G.select_edges(cb, "vertical") == 4, "select_edges: 4 vertical edges on cube")
+  check(#G.select_edges(cb, "top_rim") >= 4 and #G.select_edges(cb, "bottom_rim") >= 4, "select_edges: top/bottom rims")
+  local top_f = G.select_faces(cb, "top")
+  check(#G.select_faces(cb, "coplanar", 15, { [top_f[1]] = true }) == 2, "select_faces: coplanar BFS picks quad")
+
+  -- Inset
+  local ins = mkcube()
+  local nf0 = #ins.f
+  local inner, av = G.inset(ins, G.select_faces(ins, "top"), 0.3, 0.1)
+  check(#inner == 2 and av == 4 and #ins.f == nf0 + 8 and G.invariants(ins).watertight,
+        "G.inset: top quad inset adds rim strip and stays watertight")
+
+  -- Shell / solidify on open plane
+  local pl = { v = {}, f = {} }; G.primitive(pl, "plane", { 0, 0, 0 }, 1, 0xA0A0A0)
+  local sr = G.shell(pl, 0.2)
+  check(sr.added_v == 4 and sr.rims == 4 and G.invariants(pl).watertight,
+        "G.shell: open plane becomes closed watertight slab")
+
+  -- Revolve / lathe
+  local rv = { v = {}, f = {} }
+  G.revolve(rv, { { 0, -0.5 }, { 0.4, -0.5 }, { 0.3, 0.5 }, { 0, 0.5 } }, 12, 0xD0A060)
+  local rinv = G.invariants(rv)
+  check(rinv.watertight and rinv.volume > 0, "G.revolve: closed lathe profile is watertight")
+
+  -- Linear & radial arrays
+  local al = mkcube()
+  local added_l = G.array_linear(al, nil, 3, 2, 0, 0)
+  check(#added_l == 24 and #al.f == 36 and G.invariants(al).pieces == 3, "G.array_linear: 3 separate cubes")
+  local ar = { v = {}, f = {} }; G.primitive(ar, "cube", { 2, 0, 0 }, 0.5, 0x8080FF)
+  local added_r = G.array_radial(ar, nil, 4, 2, { 0, 0, 0 })
+  check(#added_r == 36 and G.invariants(ar).pieces == 4, "G.array_radial: 4 cubes around Y")
+
+  -- Ground & place_on
+  local gp = { v = {}, f = {} }
+  G.primitive(gp, "cube", { 0, 5, 0 }, 1, 0x808080)
+  G.ground(gp, nil, 0)
+  check(math.abs(G.invariants(gp).bbox.lo[2]) < 1e-4, "G.ground: rests on y=0")
+  local v2 = G.primitive(gp, "cube", { 0, 10, 0 }, 1, 0xFF8080)
+  G.place_on(gp, v2)
+  check(math.abs(gp.v[v2[1]][2] - 1) < 1e-4 or math.abs(gp.v[v2[3]][2] - 1) < 1e-4, "G.place_on: sits atop base cube")
+
+  -- Repair: open flipped cube -> closed outward watertight cube
+  local broken = mkcube()
+  table.remove(broken.f, 1)
+  table.remove(broken.f, 1)       -- open top hole (2 triangles removed)
+  for _, f in ipairs(broken.f) do G.flip(f) end
+  local rep_inv0 = G.invariants(broken)
+  check(not rep_inv0.watertight and rep_inv0.boundary_edges == 4, "G.invariants: detects open cube")
+  local rep = G.repair(broken)
+  check(rep.filled == 2 and rep.inv.watertight and rep.inv.volume > 0.99,
+        "G.repair: closes hole and fixes winding to watertight positive volume")
+
+  -- Gizmo 2D axis helpers
+  local cam = { r = { 1, 0, 0 }, u = { 0, 1, 0 } }
+  local pk = G.gizmo_pick_axis(100, 100, cam, 124, 100, 26, 7)
+  check(pk == 1, "gizmo_pick_axis: picks X handle")
+  pk = G.gizmo_pick_axis(100, 100, cam, 100, 74, 26, 7)
+  check(pk == 2, "gizmo_pick_axis: picks Y handle")
+
+  -- Mesh UI integration: Command Palette (^k), Diagnostic view (D), Quad view (Q)
+  key("f2", "^k")
+  check(sees("bm Mesh commands"), "Mesh Ctrl+K: opens searchable Command Palette")
+  key("l", "i", "n", "t")
+  check(sees("Diagnostic view"), "Mesh palette: filters to Diagnostic view")
+  key("esc")
+  key("D")
+  check(status():find("LINT", 1, true) ~= nil, "Mesh Shift+D: cycles to LINT mode")
+  key("D")
+  check(status():find("SCALE", 1, true) ~= nil, "Mesh Shift+D: cycles to SCALE mode")
+  key("D")
+  check(status():find("SECTION", 1, true) ~= nil, "Mesh Shift+D: cycles to SECTION mode")
+  key("D")
+  check(status():find("off", 1, true) ~= nil, "Mesh Shift+D: cycles back to off")
+  key("Q")
+  check(sees("TOP") and sees("FRONT") and sees("SIDE"), "Mesh Shift+Q: draws quad 4-view split")
+  key("Q")
+end
+
 io.write(string.format("bm Mesh: %d/%d checks passed\n", checks - fails, checks))
 os.exit(fails == 0 and 0 or 1)

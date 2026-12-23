@@ -344,6 +344,7 @@ end
 
 local function changed(it)
   it.view, it.dirty, dirty, it.pcs_key = nil, true, true, nil
+  it.lint_cache, it.inv_cache, it.sec_cache = nil, nil, nil
   if it.kind == "code" then code_dirty = true end
 end
 
@@ -895,8 +896,10 @@ local function draw_gizmo(cam, x, y)
     a[k] = 1
     local dx = a[1] * cam.r[1] + a[2] * cam.r[2] + a[3] * cam.r[3]
     local dy = a[1] * cam.u[1] + a[2] * cam.u[2] + a[3] * cam.u[3]
+    local tx, ty = x + dx * 24, y - dy * 24
     line(x, y, x + dx * 18, y - dy * 18, cols[k])
-    print(AXIS[k], x + dx * 24 - 3, y - dy * 24 - 6, cols[k])
+    print(AXIS[k], tx - 3, ty - 6, cols[k])
+    if U and U.zone then U.zone(tx - 6, ty - 6, 12, 12, "vaxis", k) end
   end
 end
 
@@ -1692,6 +1695,15 @@ local function tool_start(kind, axis, keep)
     end
     ed.tool.fol, ed.tool.skip = fol, skip
     for _, j in pairs(fol) do ed.tool.moving[j] = true end
+    local ln = { 0, 0, 0 }
+    for _, fi in ipairs(sel_faces()) do
+      local f = it.f[fi]
+      if f and not (skip[f[1]] or skip[f[2]] or skip[f[3]]) then
+        local fn = unit(normal_of(it, f))
+        for k = 1, 3 do ln[k] = ln[k] + fn[k] end
+      end
+    end
+    if ln[1] * ln[1] + ln[2] * ln[2] + ln[3] * ln[3] > 1e-6 then ed.tool.n = unit(ln) end
     if lone > 0 then say("mirror X: " .. lone .. " chosen without a counterpart", C_DIM, 120) end
   end
   if kind == "move" then ed.soft_build(ed.tool, it) end
@@ -1965,6 +1977,7 @@ local function op_extrude()
   local fs = sel_faces()
   if not need_faces(fs) then return end
   local it = begin_edit()
+  if ed.mirror then fs = ed.mirror_faces(it, fs) end
   local edges, copy = {}, {}
   local function ekey(a, b) return a < b and a .. ":" .. b or b .. ":" .. a end
   for _, fi in ipairs(fs) do
@@ -1998,6 +2011,9 @@ local function op_extrude()
   if ed.mode ~= "f" then
     ed.sv = {}
     for _, nw in pairs(copy) do select_v(nw, true) end
+  else
+    ed.sf = {}
+    for _, fi in ipairs(fs) do ed.sf[fi] = true end
   end
   compact(it)                       -- all faces chosen: the old corners are left alone
   if #it.v > LIMIT_V or #it.f > LIMIT_F then finish_edit(); return end
@@ -2059,6 +2075,8 @@ local function op_add_part()
     { "Cylinder", function() add_part("cylinder") end },
     { "Sphere", function() add_part("sphere") end },
     { "Plane", function() add_part("plane") end },
+    { "Cone", function() add_part("cone") end },
+    { "Torus", function() add_part("torus") end },
   })
 end
 
@@ -2171,6 +2189,7 @@ local function op_subdivide()
   local fs = sel_faces()
   if not need_faces(fs) then return end
   local it = begin_edit()
+  if ed.mirror then fs = ed.mirror_faces(it, fs) end
   local mid = {}
   local function midpoint(a, b)
     local key = a < b and a .. ":" .. b or b .. ":" .. a
@@ -3043,6 +3062,295 @@ function ed.ref_draw()
   end
 end
 
+----------------------------------------------------------------- Sculta-inspired UX & modeling (A+B, zero locals)
+
+ed.diag, ed.quad, ed.gizmo_mode = 0, false, "move"
+ed.DIAG_NAMES = { [0] = "off", "LINT", "SCALE", "SECTION" }
+
+function ed.cycle_diag()
+  ed.diag = (ed.diag + 1) % 4
+  local it = I()
+  if it then it.lint_cache, it.inv_cache, it.sec_cache = nil, nil, nil end
+  say("diagnostic view: " .. ed.DIAG_NAMES[ed.diag] ..
+      (ed.diag == 1 and " (cyan=open border, red=non-manifold)" or
+       ed.diag == 2 and " (dimensions and scale ticks)" or
+       ed.diag == 3 and " (cutaway at z = 0)" or ""), C_ACC, 120)
+end
+
+function ed.toggle_quad()
+  ed.quad = not ed.quad
+  say(ed.quad and "quad 4-view: TOP / 3D / FRONT / SIDE (click a panel to activate)" or "single 3D view", C_ACC, 100)
+end
+
+function ed.cycle_gizmo_mode()
+  ed.gizmo_mode = ed.gizmo_mode == "move" and "rotate" or (ed.gizmo_mode == "rotate" and "scale" or "move")
+  say("gizmo drag mode: " .. ed.gizmo_mode, C_ACC, 90)
+end
+
+function ed.gizmo_centroid(it)
+  local sx, sy = ed.sx, ed.sy
+  if not sx or not sy then return nil end
+  local vs = sel_verts()
+  local xsum, ysum, n = 0, 0, 0
+  for _, i in ipairs(vs) do
+    if sx[i] then xsum, ysum, n = xsum + sx[i], ysum + sy[i], n + 1 end
+  end
+  if n == 0 then return nil end
+  return xsum / n, ysum / n
+end
+
+function ed.draw_gizmo_handles(it, cam)
+  if ed.box or ed.pal or ed.quad then return end
+  local gx, gy = ed.gizmo_centroid(it)
+  if not gx then return end
+  local axes = B.G.gizmo_axes_2d(gx, gy, cam, 26)
+  if not axes then return end
+  local active = ed.tool and ed.tool.axis or nil
+  for _, a in ipairs(axes) do
+    if a.len > 0.12 then
+      local col = (active == a.k) and 0xFFFFFF or a.col
+      line(gx, gy, a.x1, a.y1, col)
+      line(gx + (a.ux < 0.5 and 1 or 0), gy + (a.uy < 0.5 and 1 or 0),
+           a.x1 + (a.ux < 0.5 and 1 or 0), a.y1 + (a.uy < 0.5 and 1 or 0), col)
+      rectfill(a.x1 - 2, a.y1 - 2, 5, 5, col)
+    end
+  end
+end
+
+function ed.apply_edge_sel(kind, arg)
+  local it = I()
+  if not it then return end
+  local list, set = B.G.select_edges(it, kind, arg, ed.se)
+  ed.mode, ed.se, ed.sf, ed.sv = "e", set, {}, {}
+  for k in pairs(set) do
+    local a, b = B.G.edge_ends(k)
+    select_v(a, true); select_v(b, true)
+  end
+  say("select " .. kind .. " edges: " .. #list, C_ACC, 100)
+end
+
+function ed.apply_face_sel(kind, arg)
+  local it = I()
+  if not it then return end
+  local list = B.G.select_faces(it, kind, arg, ed.sf, ed.colour)
+  ed.mode, ed.sf, ed.se, ed.sv = "f", {}, {}, {}
+  for _, fi in ipairs(list) do ed.sf[fi] = true end
+  say("select " .. kind .. " faces: " .. #list, C_ACC, 100)
+end
+
+function ed.select_dialog()
+  choose("semantic select", {
+    { "Edges: sharp (>45 deg)", function() ed.apply_edge_sel("sharp", 45) end },
+    { "Edges: boundary / open holes", function() ed.apply_edge_sel("boundary") end },
+    { "Edges: non-manifold (>2 faces)", function() ed.apply_edge_sel("non_manifold") end },
+    { "Edges: top rim", function() ed.apply_edge_sel("top_rim") end },
+    { "Edges: bottom rim", function() ed.apply_edge_sel("bottom_rim") end },
+    { "Edges: vertical", function() ed.apply_edge_sel("vertical") end },
+    { "Edges: horizontal", function() ed.apply_edge_sel("horizontal") end },
+    { "Edges: continue loop", function() ed.apply_edge_sel("loop") end },
+    { "Faces: top (+Y)", function() ed.apply_face_sel("top") end },
+    { "Faces: bottom (-Y)", function() ed.apply_face_sel("bottom") end },
+    { "Faces: sides", function() ed.apply_face_sel("sides") end },
+    { "Faces: front (-Z)", function() ed.apply_face_sel("front") end },
+    { "Faces: back (+Z)", function() ed.apply_face_sel("back") end },
+    { "Faces: coplanar with choice", function() ed.apply_face_sel("coplanar", 15) end },
+    { "Faces: same colour", function() ed.apply_face_sel("colour") end },
+  })
+end
+
+function ed.inset(amt, depth)
+  local fs = sel_faces()
+  if not need_faces(fs) then return end
+  local it = begin_edit()
+  if ed.mirror then fs = ed.mirror_faces(it, fs) end
+  local inner, nv = B.G.inset(it, fs, amt or 0.25, depth or 0)
+  ed.mode, ed.sf, ed.se, ed.sv = "f", {}, {}, {}
+  for _, fi in ipairs(inner) do ed.sf[fi] = true end
+  finish_edit("inset " .. #inner .. " faces (+" .. nv .. " vertices)" .. (ed.mirror and " (mirror X)" or ""))
+end
+
+function ed.shell_dialog()
+  ask("shell thickness (default 0.1)", "0.1", function(txt)
+    local th = tonumber(txt) or 0.1
+    local it = begin_edit()
+    local fs = sel_faces()
+    local r = B.G.shell(it, th, #fs > 0 and fs or nil)
+    finish_edit(string.format("shell %.2g: +%dv +%df (%d rims)", th, r.added_v, r.added_f, r.rims))
+  end)
+end
+
+function ed.revolve_dialog()
+  local vs = sel_verts()
+  local it0 = I()
+  local prof = {}
+  if #vs >= 2 then
+    for _, i in ipairs(vs) do
+      local p = it0.v[i]
+      prof[#prof + 1] = { math.sqrt(p[1] * p[1] + p[3] * p[3]), p[2] }
+    end
+    table.sort(prof, function(a, b) return a[2] < b[2] end)
+  else
+    prof = { { 0, -0.5 }, { 0.4, -0.5 }, { 0.25, 0 }, { 0.45, 0.35 }, { 0.3, 0.5 }, { 0, 0.5 } }
+  end
+  ask("revolve segments (3..32)", "12", function(txt)
+    local segs = clamp(round(tonumber(txt) or 12), 3, 32)
+    local it = begin_edit()
+    local nvs = B.G.revolve(it, prof, segs, ed.colour, it.vb and 0 or nil)
+    ed.mode, ed.sv, ed.sf, ed.se = "v", {}, {}, {}
+    for _, i in ipairs(nvs) do select_v(i, true) end
+    finish_edit("revolved profile: " .. segs .. " sides, " .. #nvs .. " vertices")
+  end)
+end
+
+function ed.array_dialog()
+  ask("linear: n dx dy dz   or   radial: r n", "3 1 0 0", function(txt)
+    local t = {}
+    for w in txt:gmatch("%S+") do t[#t + 1] = w end
+    if #t == 0 then return end
+    local fs = sel_faces()
+    local it = begin_edit()
+    if t[1] == "r" or t[1] == "R" then
+      local n = clamp(round(tonumber(t[2]) or 4), 2, 32)
+      local added = B.G.array_radial(it, #fs > 0 and fs or nil, n, 2, { 0, 0, 0 })
+      finish_edit("radial array x" .. n .. ": +" .. #added .. " faces")
+    else
+      local n = clamp(round(tonumber(t[1]) or 2), 2, 32)
+      local dx, dy, dz = tonumber(t[2]) or 1, tonumber(t[3]) or 0, tonumber(t[4]) or 0
+      local added = B.G.array_linear(it, #fs > 0 and fs or nil, n, dx, dy, dz)
+      finish_edit(string.format("linear array x%d (%.2g %.2g %.2g): +%d faces", n, dx, dy, dz, #added))
+    end
+  end)
+end
+
+function ed.ground()
+  local it = begin_edit()
+  local vs = sel_verts()
+  local dy = B.G.ground(it, #vs > 0 and vs or nil, 0)
+  finish_edit(string.format("grounded to y = 0 (dy %.3g)", dy))
+end
+
+function ed.place_on()
+  local vs = sel_verts()
+  if #vs == 0 then say("choose the part to place on top first", C_ERR); return end
+  local it = begin_edit()
+  local dy = B.G.place_on(it, vs)
+  finish_edit(string.format("placed on surface (dy %.3g)", dy))
+end
+
+function ed.repair()
+  local it = begin_edit()
+  local r = B.G.repair(it)
+  ed.sv, ed.sf, ed.se = {}, {}, {}
+  local wt = r.inv.watertight and "WT:OK" or ("WT:OPEN(" .. r.inv.boundary_edges .. "b," .. r.inv.non_manifold_edges .. "nm)")
+  finish_edit(string.format("repair: %dw %dd %df %dh  %s", r.welded, r.dropped, r.flipped, r.filled, wt))
+end
+
+function ed.draw_diag_overlay(it, cam)
+  if ed.diag == 0 or ed.quad then return end
+  local sx, sy = ed.sx, ed.sy
+  if ed.diag == 1 then
+    if not it.lint_cache then it.lint_cache = B.G.lint_edges(it) end
+    local lc = it.lint_cache
+    for _, e in ipairs(lc.open) do
+      if sx[e[1]] and sx[e[2]] then
+        line(sx[e[1]], sy[e[1]], sx[e[2]], sy[e[2]], 0x40F0FF)
+        line(sx[e[1]] + 1, sy[e[1]], sx[e[2]] + 1, sy[e[2]], 0x40F0FF)
+      end
+    end
+    for _, e in ipairs(lc.non_manifold) do
+      if sx[e[1]] and sx[e[2]] then
+        line(sx[e[1]], sy[e[1]], sx[e[2]], sy[e[2]], 0xFF4060)
+        line(sx[e[1]], sy[e[1]] + 1, sx[e[2]], sy[e[2]] + 1, 0xFF4060)
+      end
+    end
+  elseif ed.diag == 2 then
+    if not it.inv_cache then it.inv_cache = B.G.invariants(it) end
+    local b = it.inv_cache.bbox
+    local lo, hi = b.lo, b.hi
+    local corners = {
+      { lo[1], lo[2], lo[3] }, { hi[1], lo[2], lo[3] }, { hi[1], lo[2], hi[3] }, { lo[1], lo[2], hi[3] },
+      { lo[1], hi[2], lo[3] }, { hi[1], hi[2], lo[3] }, { hi[1], hi[2], hi[3] }, { lo[1], hi[2], hi[3] },
+    }
+    local edges = { { 1, 2 }, { 2, 3 }, { 3, 4 }, { 4, 1 }, { 5, 6 }, { 6, 7 }, { 7, 8 }, { 8, 5 }, { 1, 5 }, { 2, 6 }, { 3, 7 }, { 4, 8 } }
+    for _, e in ipairs(edges) do seg(corners[e[1]], corners[e[2]], 0xFFE040) end
+    local px, py = scr({ hi[1], (lo[2] + hi[2]) / 2, hi[3] })
+    if px then print(string.format("H %.2f", b.size[2]), px + 4, py - 4, 0xFFE040) end
+  elseif ed.diag == 3 then
+    if not it.sec_cache then it.sec_cache = B.G.section_segments(it, 0) end
+    for _, s in ipairs(it.sec_cache) do seg(s[1], s[2], 0xFFE040) end
+  end
+end
+
+function ed.draw_quad(it, v, vx)
+  local vw, vh = W - vx, HINT_Y - 48
+  local qw, qh = vw // 2, vh // 2
+  local panels = {
+    { "TOP", vx, 48, 0, -1.5 },
+    { "3D", vx + qw, 48, ed.cam.yaw, ed.cam.pitch },
+    { "FRONT", vx, 48 + qh, 0, 0 },
+    { "SIDE", vx + qw, 48 + qh, -pi / 2, 0 },
+  }
+  local ox, oy, oz = ed.cam.yaw, ed.cam.pitch, ed.cam.dist
+  for _, p in ipairs(panels) do
+    local lbl, qx, qy, yaw, pitch = p[1], p[2], p[3], p[4], p[5]
+    local qcam = { yaw = yaw, pitch = pitch, dist = oz * 1.4, tx = ed.cam.tx, ty = ed.cam.ty, tz = ed.cam.tz, size = ed.cam.size }
+    clip(qx, qy, qw, qh)
+    look(qcam, (qx + qw / 2) - W / 2, (qy + qh / 2) - H / 2)
+    if v then
+      light3d(-0.4, 0.8, -0.5, 0.45)
+      draw3d(v, 0, 0, 0, 0, 0, 0, 1, 0)
+    end
+    for fi in pairs(ed.sf) do
+      local f = it.f[fi]
+      if f then
+        seg(it.v[f[1]], it.v[f[2]], C_PT)
+        seg(it.v[f[2]], it.v[f[3]], C_PT)
+        seg(it.v[f[3]], it.v[f[1]], C_PT)
+      end
+    end
+    rect(qx, qy, qw, qh, 0x3A4258)
+    print(lbl, qx + 4, qy + 4, lbl == "3D" and C_ACC or C_DIM)
+    clip()
+  end
+  ed.cam.yaw, ed.cam.pitch, ed.cam.dist = ox, oy, oz
+end
+
+function ed.open_cmd_palette()
+  local rows = {}
+  if page == "edit" then
+    for _, c in ipairs(ed.commands or {}) do
+      local act = c[2]
+      local keytxt = c[1]:match("%(([^)]+)%)$") or ""
+      rows[#rows + 1] = { c[1], function()
+        if type(act) == "function" then act()
+        elseif act == "^i" then lp.import_dialog()
+        elseif act == "^e" then lp.export_dialog()
+        else edit_key(act) end
+      end, keytxt }
+    end
+  elseif page == "list" then
+    rows = {
+      { "Edit selected mesh", function() if I() then go("edit") end end, "Enter" },
+      { "New model: cube", function() new_shape("cube") end, "n" },
+      { "New model: sphere", function() new_shape("sphere") end },
+      { "New model: cylinder", function() new_shape("cylinder") end },
+      { "New model: cone", function() new_shape("cone") end },
+      { "New model: torus", function() new_shape("torus") end },
+      { "New model: humanoid with skeleton", function() lp.new_humanoid() end },
+      { "Import a model (/bmm, /glb)", function() lp.import_dialog() end, "Ctrl+I" },
+      { "Export to /bmm", function() lp.export_dialog() end, "Ctrl+E" },
+    }
+  end
+  for _, g in ipairs({
+    { "Page: list", "f1" }, { "Page: edit", "f2" },
+    { "Undo", "^z" }, { "Redo", "^y" }, { "Save", "^s" },
+    { "Menu", "esc" },
+  }) do
+    rows[#rows + 1] = g
+  end
+  U.palette("bm Mesh commands", rows)
+end
+
 local COMMANDS = {
   { "Move (g)", "g" }, { "Rotate (r)", "r" }, { "Scale (t)", "t" }, { "Extrude faces (x)", "x" },
   { "Duplicate (d)", "d" }, { "Add a part (A)", "A" }, { "Mirror left-right (m)", "m" }, { "Mirror copy across 0 (M)", "M" },
@@ -3059,6 +3367,17 @@ local COMMANDS = {
   { "All / none (a)", "a" }, { "Linked (l)", "l" }, { "Vertices / edges / faces (Tab)", "\t" },
   { "Next element (n)", "n" }, { "Frame the choice (f)", "f" }, { "Finer step (,)", "," }, { "Coarser step (.)", "." },
   { "Parts: choose, show only or hide a part (N)", "N" },
+  { "Semantic select: sharp, boundary, rim, top, sides (W)", "W" },
+  { "Inset faces (I)", "I" },
+  { "Shell / solidify", function() ed.shell_dialog() end },
+  { "Revolve / lathe profile", function() ed.revolve_dialog() end },
+  { "Array: linear or radial", function() ed.array_dialog() end },
+  { "Ground to y = 0", function() ed.ground() end },
+  { "Place on surface", function() ed.place_on() end },
+  { "Mesh Doctor: repair & invariants", function() ed.repair() end },
+  { "Diagnostic view: lint / scale / section (D)", "D" },
+  { "Quad 4-view split (Q)", "Q" },
+  { "Gizmo mode: move / rotate / scale", function() ed.cycle_gizmo_mode() end },
   { "Ghost: load a model, clear it (H)", "H" }, { "Ghost: show / hide (h)", "h" },
   { "Ghost: scale up (])", "]" }, { "Ghost: scale down ([)", "[" },
   { "Ghost: up (})", "}" }, { "Ghost: down ({)", "{" },
@@ -3110,11 +3429,63 @@ function edit_mouse()
       return
     end
   end
+  if U.click(0) then
+    local z = U.at()
+    if z and z.kind == "vaxis" then
+      local y, p = B.gizmo_view_yaw_pitch(z.a)
+      view(y, p)
+      return
+    end
+  end
+  if ed.gizmo_drag then
+    local gd = ed.gizmo_drag
+    if U.down(0) and ed.tool then
+      local proj = (U.x - gd.x0) * gd.ux + (U.y - gd.y0) * gd.uy
+      if ed.tool.kind == "move" then
+        local scale = max(0.002, (ed.cam.dist or 4) * 0.003)
+        ed.tool.d[1], ed.tool.d[2], ed.tool.d[3] = 0, 0, 0
+        ed.tool.d[gd.axis] = round(proj * scale * 1000) / 1000
+      elseif ed.tool.kind == "rotate" then
+        local deg = round(proj * 1.5)
+        ed.tool.deg = deg
+        ed.tool.m = rot_matrix(axis_vec(gd.axis), math.rad(deg))
+      else
+        local s = clamp(1 + proj * 0.01, 0.05, 20)
+        ed.tool.s = { 1, 1, 1 }
+        ed.tool.s[gd.axis] = round(s * 100) / 100
+      end
+      tool_apply()
+    else
+      ed.gizmo_drag = nil
+      if ed.tool then tool_ok() end
+    end
+    return
+  end
+  if not ed.tool and not ed.box and not ed.quad and U.pressed(0) and U.inside(vx, 48, W - vx, HINT_Y - 48) then
+    local gx, gy = ed.gizmo_centroid(I())
+    if gx then
+      local ak, axes = B.G.gizmo_pick_axis(gx, gy, ed.cam, U.x, U.y, 26, 7)
+      if ak and axes[ak] then
+        tool_start(ed.gizmo_mode or "move", ak)
+        ed.gizmo_drag = { axis = ak, ux = axes[ak].ux, uy = axes[ak].uy, x0 = U.x, y0 = U.y }
+        return
+      end
+    end
+  end
   cam_mouse(ed.cam, vx, 48, W - vx, HINT_Y - 48)
-  local view = U.inside(vx, 48, W - vx, HINT_Y - 48)
+  local in_view = U.inside(vx, 48, W - vx, HINT_Y - 48)
+  if ed.quad and in_view and U.click(0) then
+    local qw, qh = (W - vx) // 2, (HINT_Y - 48) // 2
+    local right, bot = (U.x >= vx + qw), (U.y >= 48 + qh)
+    if not right and not bot then view(0, -1.5); ed.quad = false
+    elseif not right and bot then view(0, 0); ed.quad = false
+    elseif right and bot then view(-pi / 2, 0); ed.quad = false
+    else ed.quad = false end
+    return
+  end
   if ed.tool then
     if U.drag_arrows(12) then return end
-    if U.released(0) and view and not U.drag then edit_key("\n") end
+    if U.released(0) and in_view and not U.drag then edit_key("\n") end
     return
   end
   local d = U.drag
@@ -3129,7 +3500,7 @@ function edit_mouse()
     ed.box_commit(b.add, b.x1, b.y1, b)
     return
   end
-  if not view then return end
+  if not in_view then return end
   if U.moved then ed.px, ed.py, ed.force = U.x, clamp(U.y, 16, HINT_Y - 1), nil end
   if U.click(0) then
     ed.px, ed.py, ed.force = U.x, U.y, nil
@@ -3206,6 +3577,10 @@ function edit_key(k)
   elseif k == "J" then ed.knife()
   elseif k == "E" then ed.bevel()
   elseif k == "U" then ed.project()
+  elseif k == "W" then ed.select_dialog()
+  elseif k == "I" then ed.inset()
+  elseif k == "D" then ed.cycle_diag()
+  elseif k == "Q" then ed.toggle_quad()
   elseif k == "j" then op_join()
   elseif k == "k" then op_merge()
   elseif k == "K" then op_weld()
@@ -3279,92 +3654,110 @@ function draw_edit()
     return
   end
   local cam = ed.cam
-  look(cam, ed.side and PANEL_W / 2 or 0, 24)
-  ed.ref_draw()
-  floor_grid(cam)
-  local v = view_of(it)
-  if v then
-    light3d(-0.4, 0.8, -0.5, 0.45)
-    draw3d(v, 0, 0, 0, 0, 0, 0, 1, 0)
-  end
-  ed.ghost_draw()
-  ed.refresh(it, cam)
-  local sx, sy = ed.sx, ed.sy
-  -- the edges of the faces that look at the camera: each one once, from the kept list
-  local wire = ed.pk.wire
-  for i = 1, ed.pk.nw, 4 do line(wire[i], wire[i + 1], wire[i + 2], wire[i + 3], C_WIRE) end
-  ed.side_highlight(it)
-  local function outline(f, c)
-    local a, b, d = f[1], f[2], f[3]
-    if sx[a] and sx[b] and sx[d] then
-      line(sx[a], sy[a], sx[b], sy[b], c)
-      line(sx[b], sy[b], sx[d], sy[d], c)
-      line(sx[d], sy[d], sx[a], sy[a], c)
-      local mx, my = (sx[a] + sx[b] + sx[d]) / 3, (sy[a] + sy[b] + sy[d]) / 3
-      rectfill(mx - 1, my - 1, 3, 3, c)
-    end
-  end
-  if ed.mode == "e" then
-    if #it.v <= 4096 then
-      for i in ipairs(it.v) do if sx[i] and not ed.sv[i] then rectfill(sx[i] - 1, sy[i] - 1, 2, 2, C_WIRE) end end
-    end
-    for k in pairs(ed.se) do
-      local a, b = B.G.edge_ends(k)
-      if sx[a] and sx[b] then
-        line(sx[a], sy[a], sx[b], sy[b], C_PT)
-        line(sx[a] + 1, sy[a], sx[b] + 1, sy[b], C_PT)
-        line(sx[a], sy[a] + 1, sx[b], sy[b] + 1, C_PT)
-      end
-    end
-    for i in pairs(ed.sv) do if sx[i] then rectfill(sx[i] - 2, sy[i] - 2, 5, 5, C_PT) end end
-    if ed.he then
-      local a, b = B.G.edge_ends(ed.he)
-      if sx[a] and sx[b] then
-        line(sx[a], sy[a], sx[b], sy[b], C_HOT)
-        line(sx[a] + 1, sy[a], sx[b] + 1, sy[b], C_HOT)
-      end
-    end
-  elseif ed.mode == "v" then
-    if #it.v <= 4096 then
-      local tint = ed.bonecol and it.vb
-      for i in ipairs(it.v) do
-        if sx[i] and not ed.sv[i] then rectfill(sx[i] - 1, sy[i] - 1, 2, 2, tint and ed.BONE_C[(it.vb[i] or 0) % 12 + 1] or C_WIRE) end
-      end
-    end
-    for i in pairs(ed.sv) do if sx[i] then rectfill(sx[i] - 2, sy[i] - 2, 5, 5, C_PT) end end
-    if ed.hv and sx[ed.hv] then circ(sx[ed.hv], sy[ed.hv], 5, C_HOT) end
+  if ed.quad then
+    ed.draw_quad(it, view_of(it), ed.side and PANEL_W or 0)
   else
-    for fi in pairs(ed.sf) do if it.f[fi] then outline(it.f[fi], C_PT) end end
-    if ed.hf then outline(it.f[ed.hf], C_HOT) end
-  end
-  if ed.tool then
-    local x, y = scr(ed.tool.c)
-    if x then circ(x, y, 4, 0xFFFFFF) end
-    local tv = ed.tool.target and it.v[ed.tool.target]
-    if tv then                                  -- the vertex the snap took
-      local tx, ty = scr(tv)
-      if tx then circ(tx, ty, 6, 0x40FF80); circ(tx, ty, 2, 0x40FF80) end
+    look(cam, ed.side and PANEL_W / 2 or 0, 24)
+    ed.ref_draw()
+    floor_grid(cam)
+    local v = view_of(it)
+    if v then
+      light3d(-0.4, 0.8, -0.5, 0.45)
+      draw3d(v, 0, 0, 0, 0, 0, 0, 1, 0)
     end
+    ed.ghost_draw()
+    ed.refresh(it, cam)
+    local sx, sy = ed.sx, ed.sy
+    -- the edges of the faces that look at the camera: each one once, from the kept list
+    local wire = ed.pk.wire
+    for i = 1, ed.pk.nw, 4 do line(wire[i], wire[i + 1], wire[i + 2], wire[i + 3], C_WIRE) end
+    ed.draw_diag_overlay(it, cam)
+    ed.side_highlight(it)
+    local function outline(f, c)
+      local a, b, d = f[1], f[2], f[3]
+      if sx[a] and sx[b] and sx[d] then
+        line(sx[a], sy[a], sx[b], sy[b], c)
+        line(sx[b], sy[b], sx[d], sy[d], c)
+        line(sx[d], sy[d], sx[a], sy[a], c)
+        local mx, my = (sx[a] + sx[b] + sx[d]) / 3, (sy[a] + sy[b] + sy[d]) / 3
+        rectfill(mx - 1, my - 1, 3, 3, c)
+      end
+    end
+    if ed.mode == "e" then
+      if #it.v <= 4096 then
+        for i in ipairs(it.v) do if sx[i] and not ed.sv[i] then rectfill(sx[i] - 1, sy[i] - 1, 2, 2, C_WIRE) end end
+      end
+      for k in pairs(ed.se) do
+        local a, b = B.G.edge_ends(k)
+        if sx[a] and sx[b] then
+          line(sx[a], sy[a], sx[b], sy[b], C_PT)
+          line(sx[a] + 1, sy[a], sx[b] + 1, sy[b], C_PT)
+          line(sx[a], sy[a] + 1, sx[b], sy[b] + 1, C_PT)
+        end
+      end
+      for i in pairs(ed.sv) do if sx[i] then rectfill(sx[i] - 2, sy[i] - 2, 5, 5, C_PT) end end
+      if ed.he then
+        local a, b = B.G.edge_ends(ed.he)
+        if sx[a] and sx[b] then
+          line(sx[a], sy[a], sx[b], sy[b], C_HOT)
+          line(sx[a] + 1, sy[a], sx[b] + 1, sy[b], C_HOT)
+        end
+      end
+    elseif ed.mode == "v" then
+      if #it.v <= 4096 then
+        local tint = ed.bonecol and it.vb
+        for i in ipairs(it.v) do
+          if sx[i] and not ed.sv[i] then rectfill(sx[i] - 1, sy[i] - 1, 2, 2, tint and ed.BONE_C[(it.vb[i] or 0) % 12 + 1] or C_WIRE) end
+        end
+      end
+      for i in pairs(ed.sv) do if sx[i] then rectfill(sx[i] - 2, sy[i] - 2, 5, 5, C_PT) end end
+      if ed.hv and sx[ed.hv] then circ(sx[ed.hv], sy[ed.hv], 5, C_HOT) end
+    else
+      for fi in pairs(ed.sf) do if it.f[fi] then outline(it.f[fi], C_PT) end end
+      if ed.hf then outline(it.f[ed.hf], C_HOT) end
+    end
+    ed.draw_gizmo_handles(it, cam)
+    if ed.tool then
+      local x, y = scr(ed.tool.c)
+      if x then circ(x, y, 4, 0xFFFFFF) end
+      local tv = ed.tool.target and it.v[ed.tool.target]
+      if tv then                                  -- the vertex the snap took
+        local tx, ty = scr(tv)
+        if tx then circ(tx, ty, 6, 0x40FF80); circ(tx, ty, 2, 0x40FF80) end
+      end
+    end
+    local bx = ed.box
+    if bx then                                    -- the box being drawn
+      local x1, y1 = bx.x1, bx.y1
+      if not bx.mouse then x1, y1 = ed.px, ed.py end
+      local l, t, r, b = min(bx.x0, x1), min(bx.y0, y1), max(bx.x0, x1), max(bx.y0, y1)
+      rect(l, t, r - l + 1, b - t + 1, 0xFFFFFF)
+      rect(l + 1, t + 1, max(0, r - l - 1), max(0, b - t - 1), C_PT)
+    end
+    -- the pointer
+    line(ed.px - 7, ed.py, ed.px - 3, ed.py, 0xFFFFFF)
+    line(ed.px + 3, ed.py, ed.px + 7, ed.py, 0xFFFFFF)
+    line(ed.px, ed.py - 7, ed.px, ed.py - 3, 0xFFFFFF)
+    line(ed.px, ed.py + 3, ed.px, ed.py + 7, 0xFFFFFF)
+    draw_gizmo(cam, (ed.side and PANEL_W or 0) + 40, HINT_Y - 40)
   end
-  local bx = ed.box
-  if bx then                                    -- the box being drawn
-    local x1, y1 = bx.x1, bx.y1
-    if not bx.mouse then x1, y1 = ed.px, ed.py end
-    local l, t, r, b = min(bx.x0, x1), min(bx.y0, y1), max(bx.x0, x1), max(bx.y0, y1)
-    rect(l, t, r - l + 1, b - t + 1, 0xFFFFFF)
-    rect(l + 1, t + 1, max(0, r - l - 1), max(0, b - t - 1), C_PT)
-  end
-  -- the pointer
-  line(ed.px - 7, ed.py, ed.px - 3, ed.py, 0xFFFFFF)
-  line(ed.px + 3, ed.py, ed.px + 7, ed.py, 0xFFFFFF)
-  line(ed.px, ed.py - 7, ed.px, ed.py - 3, 0xFFFFFF)
-  line(ed.px, ed.py + 3, ed.px, ed.py + 7, 0xFFFFFF)
-  draw_gizmo(cam, (ed.side and PANEL_W or 0) + 40, HINT_Y - 40)
   -- what it is
   rectfill(0, 16, W, 32, C_BG)
   local nsel = ed.mode == "v" and count(ed.sv) or (ed.mode == "e" and count(ed.se) or count(ed.sf))
   if ed.mirror then rectfill(W - 72, 16, 64, 8, C_BG); print("MIRROR X", W - 72, 16, C_ACC) end
   local st = {}                                 -- the tools' states, right of the second row
+  if ed.diag == 1 then
+    if not it.lint_cache then it.lint_cache = B.G.lint_edges(it) end
+    local lc = it.lint_cache
+    st[#st + 1] = (lc.n_open == 0 and lc.n_nm == 0) and "WT:OK" or ("WT:OPEN(" .. lc.n_open .. "b," .. lc.n_nm .. "nm)")
+  elseif ed.diag == 2 then
+    if not it.inv_cache then it.inv_cache = B.G.invariants(it) end
+    local sz = it.inv_cache.bbox.size
+    st[#st + 1] = string.format("SIZE %.1fx%.1fx%.1f", sz[1], sz[2], sz[3])
+  elseif ed.diag == 3 then
+    st[#st + 1] = "SECTION z=0"
+  end
+  if ed.quad then st[#st + 1] = "QUAD" end
   if ed.snap ~= 0 then st[#st + 1] = ed.snap_text("") end
   if ed.pivot_text() then st[#st + 1] = ed.pivot_text() end
   if ed.prop > 0 then st[#st + 1] = "SOFT " .. num(ed.prop_steps[ed.prop]) end
@@ -3417,6 +3810,7 @@ local HELP = {
   all = {
     { "f1 / f2", "list / edit" },
     { "f3", "the commands" },
+    { "ctrl k / /", "find and run any command by name" },
     { "[ / ]", "the previous / next mesh" },
     { "ctrl i", "import a model: the list of /bmm and /glb" },
     { "ctrl e", "export the mesh to /bmm" },
@@ -3448,6 +3842,10 @@ local HELP = {
     { "shift j", "knife: cut a triangle between the middles of 2 chosen edges" },
     { "shift e", "bevel: each chosen edge becomes a narrow strip of the width typed (live mirror: both sides)" },
     { "shift u", "project the chosen faces (or all) onto the sheet: 3 x 2 cells, by the side they look to; type cell px, x, y" },
+    { "shift w", "semantic select: sharp, boundary, rim, vertical, horizontal, loop, top, sides, coplanar, colour" },
+    { "shift i", "inset the chosen faces (live mirror: both sides)" },
+    { "shift d", "diagnostic view: off, lint (open/non-manifold edges), scale (dimensions), section (z = 0)" },
+    { "shift q", "quad 4-view split: TOP / 3D / FRONT / SIDE" },
     { "g / r / t", "move / rotate / scale" },
     { "x / d", "extrude faces / duplicate (then move)" },
     { "shift a", "add a part: cube, cylinder, sphere, plane (live mirror: and its mirror image)" },
@@ -3735,6 +4133,7 @@ local function global_key(k)
   if k == "f1" then go("list"); return true
   elseif k == "f2" then if I() then go("edit") end; return true
   elseif k == "f3" then if page == "edit" then edit_actions() elseif page == "list" then list_actions() end; return true
+  elseif k == "^k" or (k == "/" and page ~= "menu" and not (page == "edit" and (ed.tool or ed.pal or ed.box))) then ed.open_cmd_palette(); return true
   elseif k == "esc" and page ~= "menu" and not (page == "edit" and (ed.tool or ed.pal or ed.box or ed.side_f)) then go("menu"); return true
   -- the system's keys (the kernel's syskeys.c)
   elseif k == "^s" then save_to(proj.path); return true
@@ -3794,7 +4193,7 @@ local function mouse_frame()
   end
   if #list > 0 then list[#list + 1] = "-" end
   for _, it in ipairs({ { "Undo", "^z" }, { "Save", "^s" }, { "Try the game", "f5" }, { "Assistant", "f6" },
-                        { "Menu", "esc" } }) do list[#list + 1] = it end
+                        { "Find command...", "^k" }, { "Menu", "esc" } }) do list[#list + 1] = it end
   U.menu(list)
 end
 
@@ -3807,6 +4206,7 @@ function _update()
   U.update()
   if ok_assist and assist.update() then return end   -- the assistant has the keys
   if U.menu_update() then return end                -- the context menu has the input
+  if U.palette_update() then return end             -- the command palette has the input
   mouse_frame()
 
   while true do
@@ -3880,5 +4280,6 @@ function _draw()
   if pick then draw_pick() end
   if input then draw_input() end
   if ok_assist then assist.draw() end    -- the assistant's panel on top, if open
+  U.palette_draw()                       -- the command palette over the page
   U.menu_draw()                          -- the context menu over everything
 end
