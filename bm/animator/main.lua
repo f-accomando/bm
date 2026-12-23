@@ -2171,19 +2171,19 @@ function sprites_page.draw()
           (py + (big and s * z or s) + 23) // 16 * 16, C.DIM)
   end
   rectfill(0, 16, 320, HINT_Y - 16, C.PANEL)
-  print("SPRITES", 16, 32, C.DIM)
-  print(m and m.name or "-", 96, 32, C.ACC)
+  print("SPRITES", 16, 24, C.DIM)
+  print(m and m.name or "-", 96, 24, C.ACC)
   for i, row in ipairs(ROWS) do
-    local y = 52 + (i - 1) * 16
+    local y = 40 + (i - 1) * 16
     U.zone(0, y, 320, 16, "sprow", i)
     if i == sp.row then rectfill(0, y, 320, 16, C.SEL) end
     print(row[1], 16, y, C.DIM)
     print(row[3](), 128, y, i == sp.row and 0xFFFFFF or C.TEXT)
   end
   local w, h = s * sp.frames, s * sp.dirs
-  print(string.format("%dx%d pixels in the sheet", w, h), 16, 52 + #ROWS * 16 + 8, w * h > MAXPX and C.ERR or C.DIM)
+  print(string.format("%dx%d pixels in the sheet", w, h), 16, 40 + #ROWS * 16 + 4, w * h > MAXPX and C.ERR or C.DIM)
   if sp.job then
-    print("drawing... " .. sp.job.phase, 16, 52 + #ROWS * 16 + 22, C.ACC)
+    print("drawing... " .. sp.job.phase, 16, 40 + #ROWS * 16 + 20, C.ACC)
   elseif sp.last then
     rectfill(0, HINT_Y - 48, W, 48, C.BAR)
     for i, l in ipairs(sp.last) do print(l:sub(1, W // 8 - 1), 0, HINT_Y - 48 + (i - 1) * 16, i == 2 and C.OK or C.DIM) end
