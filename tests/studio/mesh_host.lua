@@ -3492,6 +3492,21 @@ do
   key("Q")
   check(sees("TOP") and sees("FRONT") and sees("SIDE"), "Mesh Shift+Q: draws quad 4-view split")
   key("Q")
+
+  -- Wave 2: Parametric pipe evaluator & dialog
+  local pg, perr = G.eval_pipe("box 1 1 1 | bevel 0.1 | color 336699 | ground; cone 0.4 0.8 | on")
+  check(pg ~= nil and #pg.f > 20, "G.eval_pipe: box+bevel+on+cone produces geometry (" .. tostring(perr) .. ")")
+  local inv_p = G.invariants(G.eval_pipe("box 1 1 1 | bevel 0.1 | ground"))
+  check(inv_p.watertight and inv_p.volume > 0.8, "G.eval_pipe: bevelled box stays watertight")
+  local pg_arr = G.eval_pipe("cyl 0.2 0.5 | move 1 0 0 | radial 4 0 0 0")
+  check(pg_arr ~= nil and #pg_arr.f >= 48, "G.eval_pipe: radial array multiplies geometry")
+  local pg_bad, bad_err = G.eval_pipe("bogus 1 2")
+  check(pg_bad == nil and bad_err ~= nil, "G.eval_pipe: rejects unknown generator")
+
+  key("^k")
+  key("p", "a", "r", "a", "m", "e", "t", "r", "i", "c", " ", "p", "i", "p", "e", "\n")
+  key("\n")
+  check(sees("pipe:") or status():find("pipe:", 1, true) ~= nil, "Mesh ed.pipe_dialog: runs via Command Palette")
 end
 
 io.write(string.format("bm Mesh: %d/%d checks passed\n", checks - fails, checks))

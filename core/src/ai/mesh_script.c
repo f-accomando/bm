@@ -11,6 +11,12 @@
  *   bx x y z w h d M                 a box centred on x, z, standing on y
  *   tube ax ay az bx by bz ra rb n M [nocap]   from a to b, radii, n sides
  *   cyl x y z r h n M                a vertical cylinder standing on y
+ *   cone x y z r h n M               a vertical cone standing on y
+ *   torus x y z R r nseg nring M     a torus around vertical Y axis
+ *   lathe x y z n M r0 y0 r1 y1 ...  a revolved profile around vertical Y axis
+ *   mark                             remember current face count for array/radial
+ *   array count dx dy dz             repeat faces since mark linearly
+ *   radial count cx cy cz            repeat faces since mark around Y through (cx, cz)
  *   ell x y z rx ry rz n M           an ellipsoid
  *   prism x|y|z w0 w1 M u v u v ...  a convex polygon extruded along the axis
  *   wedge x0 y0 z0 x1 z1 h0 h1 M     a box whose top slopes from h0 (z0) to h1 (z1)
@@ -31,6 +37,7 @@
  */
 #include "mesh_int.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +47,7 @@
 typedef struct {
     mc_t *c;
     int side;                   /* the face where the left side starts, or -1 */
+    int mark;                   /* the face where array/radial starts */
     mesh_clip_t *clip;
     mesh_key_t *key;
     char err[128];
@@ -123,6 +131,150 @@ static int statement(ms_t *s, int line, char **tok, int ntok)
         int m = ntok == 8 ? mat_index(tok[7]) : -1;
         if (m < 0 || !nums(tok, ntok, 1, 6, v)) return fail(s, line, "cyl x y z r h n M");
         cyl(c, v[0], v[1], v[2], v[3], v[4], (int)v[5], m);
+        return 0;
+    }
+    if (!strcmp(w, "cone")) {
+        int m = ntok == 8 ? mat_index(tok[7]) : -1;
+        if (m < 0 || !nums(tok, ntok, 1, 6, v) || v[3] <= 0 || v[4] <= 0 || (int)v[5] < 3)
+            return fail(s, line, "cone x y z r h n M");
+        float a[3] = { v[0], v[1], v[2] };
+        float b[3] = { v[0], v[1] + v[4], v[2] };
+        tube(c, a, b, v[3], 0.0f, (int)v[5], m, 1);
+        return 0;
+    }
+    if (!strcmp(w, "torus")) {
+        int m = ntok == 9 ? mat_index(tok[8]) : -1;
+        if (m < 0 || !nums(tok, ntok, 1, 7, v))
+            return fail(s, line, "torus x y z R r nseg nring M");
+        float cx = v[0], cy = v[1], cz = v[2], R = v[3], r = v[4];
+        int nseg = (int)v[5], nring = (int)v[6];
+        if (R <= 0 || r <= 0 || nseg < 3 || nseg > 32 || nring < 3 || nring > 24)
+            return fail(s, line, "torus: R,r>0, 3<=nseg<=32, 3<=nring<=24");
+        for (int i = 0; i < nseg; i++) {
+            float a0 = (float)i * (2.0f * PI_F / (float)nseg);
+            float a1 = (float)(i + 1) * (2.0f * PI_F / (float)nseg);
+            float am = 0.5f * (a0 + a1);
+            float ca0 = cosf(a0), sa0 = sinf(a0);
+            float ca1 = cosf(a1), sa1 = sinf(a1);
+            float ox = cx + R * cosf(am), oz = cz + R * sinf(am);
+            for (int j = 0; j < nring; j++) {
+                float b0 = (float)j * (2.0f * PI_F / (float)nring);
+                float b1 = (float)(j + 1) * (2.0f * PI_F / (float)nring);
+                float cb0 = cosf(b0), sb0 = sinf(b0);
+                float cb1 = cosf(b1), sb1 = sinf(b1);
+                float r0 = R + r * cb0, r1 = R + r * cb1;
+                float q[4][3] = {
+                    { cx + r0 * ca0, cy + r * sb0, cz + r0 * sa0 },
+                    { cx + r1 * ca0, cy + r * sb1, cz + r1 * sa0 },
+                    { cx + r1 * ca1, cy + r * sb1, cz + r1 * sa1 },
+                    { cx + r0 * ca1, cy + r * sb0, cz + r0 * sa1 },
+                };
+                face_out(c, q, 4, m, ox, cy, oz);
+            }
+        }
+        return 0;
+    }
+    if (!strcmp(w, "lathe")) {
+        int m = ntok >= 10 ? mat_index(tok[5]) : -1;
+        int npts = (ntok - 6) / 2;
+        if (m < 0 || !nums(tok, ntok, 1, 4, v) || (ntok - 6) % 2 || npts < 2 || npts > 16)
+            return fail(s, line, "lathe x y z n M r0 y0 r1 y1 ... (2..16 pairs)");
+        float cx = v[0], cy = v[1], cz = v[2];
+        int n = (int)v[3];
+        if (n < 3 || n > 32)
+            return fail(s, line, "lathe: 3<=n<=32");
+        float pts[32];
+        if (!nums(tok, ntok, 6, npts * 2, pts))
+            return fail(s, line, "lathe: bad profile number");
+        float y_avg = 0;
+        for (int k = 0; k < npts; k++) y_avg += pts[k * 2 + 1];
+        y_avg = cy + y_avg / (float)npts;
+        for (int k = 0; k < npts - 1; k++) {
+            float r0 = pts[k * 2], y0 = cy + pts[k * 2 + 1];
+            float r1 = pts[(k + 1) * 2], y1 = cy + pts[(k + 1) * 2 + 1];
+            if (r0 < 0) r0 = 0;
+            if (r1 < 0) r1 = 0;
+            if (r0 < 1e-5f && r1 < 1e-5f) continue;
+            float oy = fabsf(y1 - y0) < 1e-4f ? y_avg : 0.5f * (y0 + y1);
+            for (int i = 0; i < n; i++) {
+                float a0 = (float)i * (2.0f * PI_F / (float)n);
+                float a1 = (float)(i + 1) * (2.0f * PI_F / (float)n);
+                float ca0 = cosf(a0), sa0 = sinf(a0);
+                float ca1 = cosf(a1), sa1 = sinf(a1);
+                if (r0 < 1e-5f) {
+                    float t[3][3] = {
+                        { cx, y0, cz },
+                        { cx + r1 * ca0, y1, cz + r1 * sa0 },
+                        { cx + r1 * ca1, y1, cz + r1 * sa1 },
+                    };
+                    face_out(c, t, 3, m, cx, oy, cz);
+                } else if (r1 < 1e-5f) {
+                    float t[3][3] = {
+                        { cx + r0 * ca0, y0, cz + r0 * sa0 },
+                        { cx, y1, cz },
+                        { cx + r0 * ca1, y0, cz + r0 * sa1 },
+                    };
+                    face_out(c, t, 3, m, cx, oy, cz);
+                } else {
+                    float q[4][3] = {
+                        { cx + r0 * ca0, y0, cz + r0 * sa0 },
+                        { cx + r1 * ca0, y1, cz + r1 * sa0 },
+                        { cx + r1 * ca1, y1, cz + r1 * sa1 },
+                        { cx + r0 * ca1, y0, cz + r0 * sa1 },
+                    };
+                    face_out(c, q, 4, m, cx, oy, cz);
+                }
+            }
+        }
+        return 0;
+    }
+    if (!strcmp(w, "mark")) {
+        if (ntok != 1) return fail(s, line, "mark");
+        s->mark = c->m->nfaces;
+        return 0;
+    }
+    if (!strcmp(w, "array")) {
+        if (ntok != 5 || !nums(tok, ntok, 1, 4, v)) return fail(s, line, "array count dx dy dz");
+        int count = (int)v[0];
+        if (count < 2 || count > 64) return fail(s, line, "array: 2<=count<=64");
+        int src_n = c->m->nfaces;
+        int start = s->mark < src_n ? s->mark : 0;
+        for (int k = 1; k < count; k++) {
+            float ox = v[1] * (float)k, oy = v[2] * (float)k, oz = v[3] * (float)k;
+            for (int fi = start; fi < src_n; fi++) {
+                if (c->m->nfaces >= MESH_MAX_FACES) return fail(s, line, "too many faces");
+                mesh_face_t nf = c->m->faces[fi];
+                for (int pi = 0; pi < nf.n; pi++) {
+                    nf.p[pi][0] += ox;
+                    nf.p[pi][1] += oy;
+                    nf.p[pi][2] += oz;
+                }
+                c->m->faces[c->m->nfaces++] = nf;
+            }
+        }
+        return 0;
+    }
+    if (!strcmp(w, "radial")) {
+        if (ntok != 5 || !nums(tok, ntok, 1, 4, v)) return fail(s, line, "radial count cx cy cz");
+        int count = (int)v[0];
+        if (count < 2 || count > 64) return fail(s, line, "radial: 2<=count<=64");
+        int src_n = c->m->nfaces;
+        int start = s->mark < src_n ? s->mark : 0;
+        float cx = v[1], cz = v[3];
+        for (int k = 1; k < count; k++) {
+            float ang = (float)k * (2.0f * PI_F / (float)count);
+            float ca = cosf(ang), sa = sinf(ang);
+            for (int fi = start; fi < src_n; fi++) {
+                if (c->m->nfaces >= MESH_MAX_FACES) return fail(s, line, "too many faces");
+                mesh_face_t nf = c->m->faces[fi];
+                for (int pi = 0; pi < nf.n; pi++) {
+                    float dx = nf.p[pi][0] - cx, dz = nf.p[pi][2] - cz;
+                    nf.p[pi][0] = cx + dx * ca + dz * sa;
+                    nf.p[pi][2] = cz - dx * sa + dz * ca;
+                }
+                c->m->faces[c->m->nfaces++] = nf;
+            }
+        }
         return 0;
     }
     if (!strcmp(w, "ell")) {

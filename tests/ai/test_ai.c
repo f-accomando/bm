@@ -406,6 +406,16 @@ static void test_script(void)
                       &a, err, sizeof err) == 0 && a.nbones == 2 && a.nfaces == 12 && !strcmp(a.bones[1].name, "a.R") &&
           a.nclips == 1, "mirror and a clip: %s", err);
     CHECK(a.faces[6].p[0][0] <= 0 && a.faces[6].b[0] == 1, "the mirrored faces on the mirrored bone");
+    CHECK(mesh_script("mat 1 FF8040\ncone 0 0 0 0.5 1.5 8 1\n", &a, err, sizeof err) == 0 && a.nfaces == 11,
+          "cone script: %d faces (%s)", a.nfaces, err);
+    CHECK(mesh_script("mat 1 40A0FF\ntorus 0 0.5 0 0.8 0.25 8 6 1\n", &a, err, sizeof err) == 0 && a.nfaces == 48,
+          "torus script: %d faces (%s)", a.nfaces, err);
+    CHECK(mesh_script("mat 1 80FF80\nlathe 0 0 0 8 1 0 0 0.5 0 0.3 1 0 1\n", &a, err, sizeof err) == 0 && a.nfaces == 24,
+          "lathe script: %d faces (%s)", a.nfaces, err);
+    CHECK(mesh_script("mat 1 FFFFFF\nbx 0 0 0 0.5 0.5 0.5 1\nmark\nbx 1 0 0 0.5 0.5 0.5 1\narray 3 1 0 0\n", &a, err, sizeof err) == 0 && a.nfaces == 24,
+          "mark+array script: %d faces (%s)", a.nfaces, err);
+    CHECK(mesh_script("mat 1 FFFFFF\nmark\nbx 1 0 0 0.3 0.3 0.3 1\nradial 4 0 0 0\n", &a, err, sizeof err) == 0 && a.nfaces == 24,
+          "mark+radial script: %d faces (%s)", a.nfaces, err);
 }
 
 static void sprite_sheet(const char *path)

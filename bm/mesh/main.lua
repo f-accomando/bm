@@ -3245,6 +3245,27 @@ function ed.repair()
   finish_edit(string.format("repair: %dw %dd %df %dh  %s", r.welded, r.dropped, r.flipped, r.filled, wt))
 end
 
+function ed.pipe_dialog()
+  ask("pipe (e.g. cyl 0.6 1.5 | bevel 0.08 | radial 4 0 0 0)", ed.last_pipe or "box 1 1 1 | bevel 0.1 | ground", function(txt)
+    if not txt or txt == "" then return end
+    local geo, err = B.G.eval_pipe(txt)
+    if not geo then say("pipe error: " .. tostring(err), C.ERR, 150); return end
+    ed.last_pipe = txt
+    local it = begin_edit()
+    local base = #it.v
+    for _, p in ipairs(geo.v) do
+      it.v[#it.v + 1] = { p[1], p[2], p[3] }
+      if it.vb then it.vb[#it.vb + 1] = 0 end
+    end
+    for _, f in ipairs(geo.f) do
+      it.f[#it.f + 1] = { f[1] + base, f[2] + base, f[3] + base, f[4], f[5] and { table.unpack(f[5]) } or nil }
+    end
+    ed.sv, ed.sf, ed.se = {}, {}, {}
+    for i = base + 1, #it.v do ed.sv[i] = true end
+    finish_edit(string.format("pipe: +%dv +%df", #geo.v, #geo.f))
+  end)
+end
+
 function ed.draw_diag_overlay(it, cam)
   if ed.diag == 0 or ed.quad then return end
   local sx, sy = ed.sx, ed.sy
@@ -3375,6 +3396,7 @@ local COMMANDS = {
   { "Ground to y = 0", function() ed.ground() end },
   { "Place on surface", function() ed.place_on() end },
   { "Mesh Doctor: repair & invariants", function() ed.repair() end },
+  { "Parametric pipe: box/cyl/cone/torus | bevel/array...", function() ed.pipe_dialog() end },
   { "Diagnostic view: lint / scale / section (D)", "D" },
   { "Quad 4-view split (Q)", "Q" },
   { "Gizmo mode: move / rotate / scale", function() ed.cycle_gizmo_mode() end },

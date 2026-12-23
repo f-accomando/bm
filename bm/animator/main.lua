@@ -772,6 +772,21 @@ function rig_page.key(k)
     say(k == "K" and "every corner follows its nearest bone (smooth)" or "every face follows its nearest bone", C.ACC)
     return
   end
+  if k == "G" or (k == "B" and not rg.skin) then
+    T.begin_edit(); T.topo_skin(m, k == "G", rg.skin and chosen_list()); T.commit()
+    rg.stress = nil
+    remesh()
+    say(k == "G" and "topo skin (smooth, geodesic midline-aware)" or "topo skin (rigid, geodesic midline-aware)", C.ACC, 150)
+    return
+  end
+  if k == "S" and not rg.skin then
+    local b = r.bones[rg.bone]
+    b.socket = not b.socket or nil
+    S.dirty = true
+    S.anim_meta_dirty = true
+    say(b.socket and ("socket on " .. b.name .. " (tail exported as kind=3 box)") or ("socket off " .. b.name), C.ACC, 120)
+    return
+  end
   if rg.skin then skin_key(k); return end
   if k == "up" then rg.bone = (rg.bone - 2) % #r.bones + 1; remesh()
   elseif k == "down" then rg.bone = rg.bone % #r.bones + 1; remesh()
@@ -852,10 +867,11 @@ function rig_page.menu_items()
   if not rig() then return { { "New skeleton", "n" } } end
   if rg.skin then
     return { { "Choose", " " }, { "Give to the bone", "a" }, { "All joined", "c" }, { "None", "\b" },
-             { "Auto skin", "k" }, { "Auto skin, smooth", "K" }, { "Bones", "v" } }
+             { "Auto skin", "k" }, { "Auto skin, smooth", "K" }, { "Topo skin, smooth", "G" }, { "Bones", "v" } }
   end
   return { { "New bone", "n" }, { "Rename...", "\n" }, { "Head / tail", "\t" }, { "Head alone", "j" }, { "Parent...", "p" },
-           { "Mirror the bones", "m" }, { "Delete the bone", "x" }, "-", { "Skin", "v" }, { "Auto skin", "k" },
+           { "Toggle socket", "S" }, { "Mirror the bones", "m" }, { "Delete the bone", "x" }, "-", { "Skin", "v" },
+           { "Auto skin", "k" }, { "Topo skin (geodesic)", "B" }, { "Topo skin, smooth", "G" },
            { "Frame the model", "z" } }
 end
 
@@ -913,6 +929,13 @@ function rig_page.draw()
   end
   for i, b in ipairs(r.bones) do
     if i ~= rg.bone then T.draw_bone(b.head, b.tail, T.bone_colour(i), false) end
+    if b.socket then
+      local sx, sy = T.scr(b.tail)
+      if sx then
+        line(sx - 5, sy, sx + 5, sy, 0x40F0FF)
+        line(sx, sy - 5, sx, sy + 5, 0x40F0FF)
+      end
+    end
   end
   local b = r.bones[rg.bone]
   T.draw_bone(b.head, b.tail, C.CUR, true)
@@ -936,7 +959,8 @@ function rig_page.draw()
              { { "pgup", "pgdn" }, "bone" }, { { "c" }, "joined" }, { { "k" }, "auto" }, { { "v" }, "bones" } })
   else
     local parent = b.parent > 0 and r.bones[b.parent].name or "-"
-    print(string.format("%s of %s: %.3f, %.3f, %.3f", rg.tail and "tail" or "head", b.name, e[1], e[2], e[3]),
+    print(string.format("%s of %s: %.3f, %.3f, %.3f%s", rg.tail and "tail" or "head", b.name, e[1], e[2], e[3],
+                        b.socket and " [SOCKET]" or ""),
           INFO_X, 32, C.ACC)
     print("parent: " .. parent .. ((rg.alone and not rg.tail) and "   head alone (j)" or "") ..
           (rg.only and ("   ONLY " .. rg.only) or "") .. "   turn " .. AXES[rg.axis][1]:sub(1, 1) .. " " .. STEPS[rg.stepi], INFO_X, 48, C.DIM)
@@ -1029,6 +1053,8 @@ anim_page = {
     { "< / >", "shorter / longer" },
     { "o", "onion: the poses before and after" },
     { "n / ctrl d", "new / duplicate animation" },
+    { "shift+p", "procedural clip (walk, run, idle, jump)" },
+    { "shift+e", "cycle timeline event marker (HIT/SFX/SPAWN/CANCEL)" },
     { "ctrl shift i", "animations from another model (by bone name)" },
     { "enter", "rename the animation" },
     { "pgup / pgdn", "the animation" },
@@ -1258,6 +1284,31 @@ function anim_page.key(k)
   local r, c = rig(), clip_obj()
   if T.cam_key(an.cam, k, 0.5, 100) then return end
   if k == "n" then new_clip(); return end
+  if k == "P" then
+    if not r then say("add a skeleton first (F2)", C.ERR, 90); return end
+    if #r.clips >= 255 then say("at most 255 animations", C.ERR); return end
+    local specs = {
+      { "Walk cycle", "walk" },
+      { "Run cycle", "run" },
+      { "Idle breathing", "idle" },
+      { "Jump arc", "jump" },
+    }
+    local rows = {}
+    for _, spc in ipairs(specs) do
+      rows[#rows + 1] = { spc[1], function()
+        local nc = T.proc_clip(r, spc[2])
+        nc.name = unique_clip(r, spc[2])
+        T.begin_edit()
+        r.clips[#r.clips + 1] = nc
+        an.clip = #r.clips
+        an.t = 0
+        T.commit_anim()
+        say("added procedural clip '" .. nc.name .. "'", C.ACC, 120)
+      end }
+    end
+    T.choose("Procedural animation", rows, 1)
+    return
+  end
   if k == "^I" then anim_page.retarget_flow(); return end
   if k == "z" then T.aim(an.cam, M() and M().faces or {}, 3); return end
   if not r then return end
@@ -1268,6 +1319,18 @@ function anim_page.key(k)
   end
   if not c then return end
   if k ~= " " then stop_play(c) end
+  if k == "E" then
+    local fi = clamp(round(snap_t(an.t) * FPS) + 1, 1, max(1, round(c.length * FPS) + 1))
+    c.events = c.events or {}
+    local cycle = { [false] = "HIT", HIT = "SFX", SFX = "SPAWN", SPAWN = "CANCEL", CANCEL = false }
+    local nxt = cycle[c.events[fi] or false]
+    c.events[fi] = nxt or nil
+    if next(c.events) == nil then c.events = nil end
+    S.dirty = true
+    S.anim_meta_dirty = true
+    say(nxt and ("event frame " .. (fi - 1) .. ": " .. nxt) or ("event cleared at frame " .. (fi - 1)), C.ACC, 90)
+    return
+  end
   local turns = { w = { 1, 15 }, s = { 1, -15 }, a = { 2, 15 }, d = { 2, -15 }, q = { 3, 15 }, e = { 3, -15 } }
   if k == "t" then ik_toggle(); return end
   if turns[k] then turn(turns[k][1], turns[k][2]); return end
@@ -1389,6 +1452,13 @@ local function draw_timeline(c)
     tri(x, y0 + 30, x - 5, y0 + 36, x + 5, y0 + 36, C.ACC)
     tri(x - 5, y0 + 36, x, y0 + 42, x + 5, y0 + 36, C.ACC)
   end
+  if c.events then
+    local ev_col = { HIT = 0xFF4040, SFX = 0x40E0FF, SPAWN = 0x50FF60, CANCEL = 0xFFE040 }
+    for fi, ev in pairs(c.events) do
+      local ex = x0 + floor(clamp(((fi - 1) / FPS) / L, 0, 1) * w)
+      rectfill(ex - 2, y0 + 8, 5, 5, ev_col[ev] or 0xFFA040)
+    end
+  end
   local tt = c.loop and (an.t % L) or clamp(an.t, 0, L)
   local x = x0 + floor(tt / L * w)
   line(x, y0 + 16, x, y0 + 46, 0xFFFFFF)
@@ -1443,9 +1513,9 @@ end
 function anim_page.menu_items()
   if not rig() then return { { "New animation", "n" } } end
   return { { an.playing and "Stop" or "Play", " " }, { "Keyframe", "k" }, { "Delete the keyframe", "x" },
-           { an.ik and "IK off" or "IK handle", "t" }, { "Copy the pose", "^c" }, { "Paste the pose", "^v" }, { "Rest the bone", "r" }, { "Mirror the pose", "m" },
+           { "Cycle frame event", "E" }, { an.ik and "IK off" or "IK handle", "t" }, { "Copy the pose", "^c" }, { "Paste the pose", "^v" }, { "Rest the bone", "r" }, { "Mirror the pose", "m" },
            "-", { "Move / turn", "g" }, { "Loop", "l" }, { "Ease", "i" }, { "Onion skin", "o" }, "-",
-           { "New animation", "n" }, { "Duplicate", "^d" }, { "Rename...", "\n" },
+           { "New animation", "n" }, { "Procedural clip...", "P" }, { "Duplicate", "^d" }, { "Rename...", "\n" },
            { "Animations from another model...", "^I" }, { "Frame the model", "z" } }
 end
 
@@ -1535,8 +1605,11 @@ function anim_page.draw()
   T.gizmo(cam, PANEL_W + 40, HINT_Y - 88)
   local tt = draw_timeline(c)
   local ik = ik_sync(r, c)
-  print(string.format("%s %s   %.2f s  frame %d%s", ik and "IK" or an.move and "MOVE" or "TURN", r.bones[an.bone].name, tt,
-                      round(tt * FPS), key_at(c, tt) and "  key" or ""), x, 48, key_at(c, tt) and C.ACC or C.TEXT)
+  local fi_now = clamp(round(snap_t(tt) * FPS) + 1, 1, max(1, round(c.length * FPS) + 1))
+  local ev_now = c.events and c.events[fi_now]
+  print(string.format("%s %s   %.2f s  frame %d%s%s", ik and "IK" or an.move and "MOVE" or "TURN", r.bones[an.bone].name, tt,
+                      round(tt * FPS), key_at(c, tt) and "  key" or "", ev_now and ("  [EVENT: " .. ev_now .. "]") or ""),
+        x, 48, (key_at(c, tt) or ev_now) and C.ACC or C.TEXT)
   if ik then
     print("IK on: " .. ik_name(r, ik) .. (ik.reach and "" or "   OUT OF REACH: straight to the target"),
           x, 64, ik.reach and C.ACC or C.ERR)
@@ -1554,7 +1627,8 @@ local DIRS = { 1, 2, 4, 8 }
 local MAXPX = 512 * 512                          -- the pixels of one sprite sheet put
 
 local sp = { row = 1, clip = 1, frames = 8, size = 48, dirs = 4, pitch = 30, flat = true, lit = true,
-             outline = true, colours = 0, fit = 1, boxes = true, t = 0, dir = 0, job = nil, last = nil, frame_boxes = nil }
+             outline = true, colours = 0, fit = 1, boxes = true, t = 0, dir = 0, job = nil, last = nil, frame_boxes = nil,
+             naming = 1, layer = 0, layer_cache = nil }
 
 local function sp_clips()
   local r = rig()
@@ -1589,6 +1663,15 @@ local ROWS = {
     end, function() return sp.colours == 0 and "all" or tostring(sp.colours) end },
   { "fill", function(d) sp.fit = clamp(sp.fit + d * 0.1, 0.5, 1.6) end, function() return round(sp.fit * 100) .. "%" end },
   { "hitboxes", function() sp.boxes = not sp.boxes end, function() return sp.boxes and "from bones" or "none" end },
+  { "naming", function() sp.naming = sp.naming == 1 and 2 or 1 end,
+    function() return sp.naming == 2 and "per dir (_s _e...)" or "one zone" end },
+  { "layer", function(d)
+      local nb = rig() and #rig().bones or 0
+      sp.layer = (sp.layer + d) % (nb + 1)
+    end, function()
+      local r = rig()
+      return (sp.layer == 0 or not r or not r.bones[sp.layer]) and "all" or (r.bones[sp.layer].name .. " tree")
+    end },
 }
 
 local function bone_box_kind(name)
@@ -1607,43 +1690,93 @@ local function box_colour(kind)
   if kind == "hurt" or kind == 0 then return 0x40A0FF
   elseif kind == "hit" or kind == 1 then return 0xFF4040
   elseif kind == "body" or kind == 2 then return 0x40FF40
+  elseif kind == "socket" or kind == 3 then return 0x40F0FF
+  elseif kind == 4 or kind == 5 or kind == 6 or kind == 7 then return 0xFFA040
   else return 0xFFFF40
   end
+end
+
+local EV_KIND_NUM = { HIT = 4, SFX = 5, SPAWN = 6, CANCEL = 7 }
+
+local function dir_suffixes(dirs)
+  if dirs == 1 then return { "" }
+  elseif dirs == 2 then return { "_s", "_n" }
+  elseif dirs == 4 then return { "_s", "_e", "_n", "_w" }
+  else return { "_s", "_se", "_e", "_ne", "_n", "_nw", "_w", "_sw" } end
+end
+
+local function sp_layer_view(m)
+  if sp.layer <= 0 or not m or not m.rig or not m.rig.bones[sp.layer] then return nil end
+  local cache = sp.layer_cache
+  if cache and cache.m == m and cache.layer == sp.layer and cache.mc == m.mc and cache.ac == m.ac then
+    return cache.view
+  end
+  local set = T.part_bones(m.rig, sp.layer, true)
+  local kept = {}
+  for _, f in ipairs(m.faces or {}) do
+    local bi = f.b and f.b[1] or 1
+    if set[bi] then kept[#kept + 1] = f end
+  end
+  if #kept == 0 then return nil end
+  local tmp = { name = m.name, faces = kept, rig = m.rig, mflags = m.mflags }
+  local ok = T.encode_mesh(tmp)
+  if not ok then return nil end
+  T.encode_anim(tmp)
+  local prev_m, prev_a = cart_data(8), cart_data(9)
+  local hdr_m = spack("<I2I2I4", 1, clamp(round(S.inset * 256), 0, 65535), 0) .. tmp.mc
+  local hdr_a = tmp.ac and (spack("<I2I2I4", 1, 0, 0) .. tmp.ac) or nil
+  cart_data(8, hdr_m)
+  cart_data(9, hdr_a or false)
+  local lv = model(tmp.name)
+  cart_data(8, prev_m or false)
+  cart_data(9, prev_a or false)
+  sp.layer_cache = { m = m, layer = sp.layer, mc = m.mc, ac = m.ac, view = lv }
+  return lv
 end
 
 local function bone_boxes(view, box, cx, cy, cz, ang, x, z)
   local m = M()
   if not m or not m.rig or #m.rig.bones == 0 or not bone3d or not project3d then return {} end
+  local only = (sp.layer > 0 and m.rig.bones[sp.layer]) and T.part_bones(m.rig, sp.layer, true) or nil
   local co, si = cos(ang), sin(ang)
   local out = {}
   local pad = max(2, round(box[3] * 0.05))
   for i = 1, #m.rig.bones do
     local b = m.rig.bones[i]
-    local hx, hy, hz, tx, ty, tz = bone3d(view, i)
-    if hx then
-      local whx = (hx * co + hz * si) + x
-      local why = hy - cy
-      local whz = (-hx * si + hz * co) + z
-      local wtx = (tx * co + tz * si) + x
-      local wty = ty - cy
-      local wtz = (-tx * si + tz * co) + z
-      local shx, shy = project3d(whx, why, whz)
-      local stx, sty = project3d(wtx, wty, wtz)
-      if shx and stx then
-        local bx0 = min(shx, stx) - pad
-        local by0 = min(shy, sty) - pad
-        local bx1 = max(shx, stx) + pad
-        local by1 = max(shy, sty) + pad
-        local rx0 = round(bx0 - box[1])
-        local ry0 = round(by0 - box[2])
-        local rw = max(2, round(bx1 - bx0))
-        local rh = max(2, round(by1 - by0))
-        local kname, knum = bone_box_kind(b.name)
-        out[#out + 1] = {
-          x = rx0, y = ry0, w = rw, h = rh,
-          kind = kname, kind_num = knum,
-          bone = b.name
-        }
+    if not only or only[i] then
+      local hx, hy, hz, tx, ty, tz = bone3d(view, i)
+      if hx then
+        local whx = (hx * co + hz * si) + x
+        local why = hy - cy
+        local whz = (-hx * si + hz * co) + z
+        local wtx = (tx * co + tz * si) + x
+        local wty = ty - cy
+        local wtz = (-tx * si + tz * co) + z
+        local shx, shy = project3d(whx, why, whz)
+        local stx, sty = project3d(wtx, wty, wtz)
+        if shx and stx then
+          local bx0 = min(shx, stx) - pad
+          local by0 = min(shy, sty) - pad
+          local bx1 = max(shx, stx) + pad
+          local by1 = max(shy, sty) + pad
+          local rx0 = round(bx0 - box[1])
+          local ry0 = round(by0 - box[2])
+          local rw = max(2, round(bx1 - bx0))
+          local rh = max(2, round(by1 - by0))
+          local kname, knum = bone_box_kind(b.name)
+          out[#out + 1] = {
+            x = rx0, y = ry0, w = rw, h = rh,
+            kind = kname, kind_num = knum,
+            bone = b.name
+          }
+          if b.socket then
+            out[#out + 1] = {
+              x = round(stx - box[1]) - 1, y = round(sty - box[2]) - 1, w = 2, h = 2,
+              kind = "socket", kind_num = 3,
+              bone = b.name
+            }
+          end
+        end
       end
     end
   end
@@ -1687,10 +1820,14 @@ local function render(view, box, dir, t)
   -- turn around the middle of the model: move it there, then turn
   local x = -(cx * co + cz * si)
   local z = -(-cx * si + cz * co)
+  local draw_v = sp_layer_view(m) or view
+  if draw_v ~= view and m.rig then
+    if c then animate(draw_v, sp.clip, t) else animate(draw_v) end
+  end
   clip(box[1], box[2], box[3], box[4])
   rectfill(box[1], box[2], box[3], box[4], KEY)
   zclear()
-  draw3d(view, x, -cy, z, 0, ang, 0, 1, sp.lit and 0 or 2)
+  draw3d(draw_v, x, -cy, z, 0, ang, 0, 1, sp.lit and 0 or 2)
   clip()
   sp.frame_boxes = bone_boxes(view, box, cx, cy, cz, ang, x, z)
 end
@@ -1868,25 +2005,63 @@ local function job_step()
     S.dirty, S.sheet_dirty = true, true
     S.proj.sheet_w, S.proj.sheet_h = cart_sheet()
     local name = c and c.name or "rest"
-    local zn = (M().name .. "_" .. name):lower():gsub("[^%w_]", "_"):sub(1, 16)
+    local r = rig()
+    local ltag = (sp.layer > 0 and r and r.bones[sp.layer]) and ("_" .. r.bones[sp.layer].name) or ""
+    local stem = (M().name .. "_" .. name .. ltag):lower():gsub("[^%w_]", "_")
     local len = c and max(c.length, 0.1) or 1
     local fps = round(sp.frames / len)
-    local bxs = {}
-    if sp.boxes and j.boxes then
-      for f = 0, sp.frames - 1 do
-        local f_boxes = j.boxes[f] or {}
-        for _, b in ipairs(f_boxes) do
-          bxs[#bxs + 1] = { frame = f + 1, kind = b.kind_num, x = b.x, y = b.y, w = b.w, h = b.h }
+    local function event_boxes_for_frame(f)
+      local out = {}
+      if c and c.events then
+        for ev_fi, ev_name in pairs(c.events) do
+          local kn = EV_KIND_NUM[ev_name]
+          if kn then
+            local bf = clamp(floor(((ev_fi - 1) / FPS) / len * sp.frames), 0, sp.frames - 1)
+            if bf == f then out[#out + 1] = { frame = f + 1, kind = kn, x = 0, y = 0, w = 2, h = 2 } end
+          end
         end
       end
+      return out
     end
-    register_zone_boxes(zn, x0, y0, s, s, sp.frames, fps, bxs)
-    sp.last = { string.format("-- %s %s: %d frames x %d directions, %dx%d at (%d,%d)", M().name, name, sp.frames,
-                              sp.dirs, s, s, x0, y0),
-                string.format("zone: \"%s\" (%d fps, %d boxes)  zspr(\"%s\", x, y, f)", zn, fps, #bxs, zn),
-                string.format("sspr(%d + f * %d, %d + d * %d, %d, %d, x, y)", x0, s, y0, s, s, s) }
+    local total_boxes = 0
+    local zn = stem:sub(1, 16)
+    if sp.naming == 2 then
+      local sufs = dir_suffixes(sp.dirs)
+      for d = 0, sp.dirs - 1 do
+        local suf = sufs[d + 1] or ("_" .. d)
+        local znd = stem:sub(1, 16 - #suf) .. suf
+        local bxs_d = {}
+        for f = 0, sp.frames - 1 do
+          if sp.boxes and j.boxes then
+            for _, b in ipairs(j.boxes[d * sp.frames + f] or {}) do
+              bxs_d[#bxs_d + 1] = { frame = f + 1, kind = b.kind_num, x = b.x, y = b.y, w = b.w, h = b.h }
+            end
+          end
+          for _, eb in ipairs(event_boxes_for_frame(f)) do bxs_d[#bxs_d + 1] = eb end
+        end
+        total_boxes = total_boxes + #bxs_d
+        register_zone_boxes(znd, x0, y0 + d * s, s, s, sp.frames, fps, bxs_d)
+        if d == 0 then zn = znd end
+      end
+    else
+      local bxs = {}
+      for f = 0, sp.frames - 1 do
+        if sp.boxes and j.boxes then
+          for _, b in ipairs(j.boxes[f] or {}) do
+            bxs[#bxs + 1] = { frame = f + 1, kind = b.kind_num, x = b.x, y = b.y, w = b.w, h = b.h }
+          end
+        end
+        for _, eb in ipairs(event_boxes_for_frame(f)) do bxs[#bxs + 1] = eb end
+      end
+      total_boxes = #bxs
+      register_zone_boxes(zn, x0, y0, s, s, sp.frames, fps, bxs)
+    end
+    sp.last = { string.format("-- %s %s: %d frames x %d dirs (%s), %dx%d at (%d,%d)", M().name, name, sp.frames,
+                              sp.dirs, sp.naming == 2 and "per dir" or "one zone", s, s, x0, y0),
+                string.format("zone: \"%s\" (%d fps, %d boxes)  zspr(\"%s\", x, y, f)", zn, fps, total_boxes, zn),
+                string.format("sspr(%d + f * %d, %d + d * %d, %d, %d, x, y) -- zboxes(\"%s\", f)", x0, s, y0, s, s, s, zn) }
     say(string.format("%d sprites%s put in sheet at %d,%d%s", sp.frames * sp.dirs,
-                      #bxs > 0 and (" and " .. #bxs .. " boxes") or "", x0, y0,
+                      total_boxes > 0 and (" and " .. total_boxes .. " boxes") or "", x0, y0,
                       grew and " (the sheet is bigger now)" or ""), C.ACC, 300)
     sp.job = nil
   end
@@ -1904,8 +2079,13 @@ sprites_page = {
   },
 }
 
-function sprites_page.reset() sp.clip = 1; sp.last = nil end
-function sprites_page.refresh() sp.clip = clamp(sp.clip, 1, max(1, #sp_clips())) end
+function sprites_page.reset() sp.clip = 1; sp.last = nil; sp.layer_cache = nil end
+function sprites_page.refresh()
+  sp.clip = clamp(sp.clip, 1, max(1, #sp_clips()))
+  local nb = rig() and #rig().bones or 0
+  if sp.layer > nb then sp.layer = 0 end
+  sp.layer_cache = nil
+end
 function sprites_page.modal() return sp.job ~= nil end
 
 function sprites_page.key(k)
@@ -1994,16 +2174,16 @@ function sprites_page.draw()
   print("SPRITES", 16, 32, C.DIM)
   print(m and m.name or "-", 96, 32, C.ACC)
   for i, row in ipairs(ROWS) do
-    local y = 64 + (i - 1) * 16
+    local y = 52 + (i - 1) * 16
     U.zone(0, y, 320, 16, "sprow", i)
     if i == sp.row then rectfill(0, y, 320, 16, C.SEL) end
     print(row[1], 16, y, C.DIM)
     print(row[3](), 128, y, i == sp.row and 0xFFFFFF or C.TEXT)
   end
   local w, h = s * sp.frames, s * sp.dirs
-  print(string.format("%dx%d pixels in the sheet", w, h), 16, 64 + #ROWS * 16 + 16, w * h > MAXPX and C.ERR or C.DIM)
+  print(string.format("%dx%d pixels in the sheet", w, h), 16, 52 + #ROWS * 16 + 8, w * h > MAXPX and C.ERR or C.DIM)
   if sp.job then
-    print("drawing... " .. sp.job.phase, 16, 64 + #ROWS * 16 + 32, C.ACC)
+    print("drawing... " .. sp.job.phase, 16, 52 + #ROWS * 16 + 22, C.ACC)
   elseif sp.last then
     rectfill(0, HINT_Y - 48, W, 48, C.BAR)
     for i, l in ipairs(sp.last) do print(l:sub(1, W // 8 - 1), 0, HINT_Y - 48 + (i - 1) * 16, i == 2 and C.OK or C.DIM) end

@@ -952,6 +952,52 @@ local function select_key(k)
     bd.sel, bd.hot = {}, nil
     changed()
     say(#list .. " faces moved to the new model " .. nm.name, C.ACC, 150)
+  elseif k == "x" then
+    local list = chosen_faces()
+    if #list == 0 then say("nothing chosen", C.DIM, 60); return true end
+    local it, meta = T.studio_to_geo(m.faces, bd.sel)
+    if #meta.sel_fs == 0 then say("nothing chosen", C.DIM, 60); return true end
+    local cap = T.G.extrude_faces(it, meta.sel_fs, 0.5)
+    local cap_set = {}
+    for _, fi in ipairs(cap) do cap_set[fi] = true end
+    local nf = T.geo_to_studio(it, meta)
+    T.begin_edit()
+    m.faces = nf
+    T.commit()
+    bd.sel, bd.hot = {}, nil
+    for _, fi in ipairs(cap) do if m.faces[fi] then bd.sel[m.faces[fi]] = true end end
+    changed()
+    say("extruded " .. #cap .. " faces by 0.5", C.ACC, 90)
+  elseif k == "E" then
+    local list = chosen_faces()
+    if #list == 0 then say("nothing chosen", C.DIM, 60); return true end
+    T.ask("bevel width (sharp edges > 30 deg)", "0.15", function(t)
+      local w = tonumber(t)
+      if not w or w <= 0 then say("width must be > 0", C.ERR); return end
+      local it, meta = T.studio_to_geo(m.faces, bd.sel)
+      local ef = T.G.edge_faces(it)
+      local sel_map, keys = {}, {}
+      for _, fi in ipairs(meta.sel_fs) do sel_map[fi] = true end
+      local cos30 = math.cos(math.rad(30))
+      for ek, fl in pairs(ef) do
+        if #fl == 2 and (sel_map[fl[1]] or sel_map[fl[2]]) then
+          local n1 = T.G.unit(T.G.normal_of(it, it.f[fl[1]]))
+          local n2 = T.G.unit(T.G.normal_of(it, it.f[fl[2]]))
+          local dot = n1[1] * n2[1] + n1[2] * n2[2] + n1[3] * n2[3]
+          if dot < cos30 then keys[#keys + 1] = ek end
+        end
+      end
+      if #keys == 0 then say("no sharp edges (> 30 deg) on chosen faces", C.DIM, 120); return end
+      local ok, err = T.G.bevel(it, keys, w)
+      if not ok then say("cannot bevel: " .. tostring(err), C.ERR, 150); return end
+      local nf = T.geo_to_studio(it, meta)
+      T.begin_edit()
+      m.faces = nf
+      T.commit()
+      bd.sel, bd.hot = {}, nil
+      changed()
+      say("bevelled " .. #keys .. " sharp edge(s) (" .. w .. ")", C.ACC, 120)
+    end)
   else
     return false
   end
@@ -1161,6 +1207,26 @@ local function draw_model(m)
     light3d(-0.4, 0.8, -0.5, bd.view == 1 and 0.45 or 1)
   end
   draw3d(S.view, 0, 0, 0, 0, 0, 0, 1, bd.view == 2 and 2 or 0)
+  if bd.uvcheck then
+    for _, f in ipairs(m.faces) do
+      if f.uv and f.p and #f.p >= 3 then
+        local c = T.face_center(f)
+        local n = T.face_normal(f)
+        local p_off = V.add(c, V.scale(n, 0.015))
+        local u1 = V.scale(V.sub(f.p[2], f.p[1]), 0.25)
+        local u2 = V.scale(V.sub(f.p[#f.p], f.p[1]), 0.25)
+        T.seg(V.sub(p_off, u1), V.add(p_off, u1), 0x40E8F0)
+        T.seg(V.sub(p_off, u2), V.add(p_off, u2), 0x40E8F0)
+        -- Top-edge orientation tick (min V edge midpoint toward center)
+        local best_i, best_v = 1, 1e9
+        for i = 1, #f.uv do
+          if f.uv[i][2] < best_v then best_v, best_i = f.uv[i][2], i end
+        end
+        local tp = V.add(f.p[best_i], V.scale(n, 0.02))
+        T.seg(p_off, V.add(p_off, V.scale(V.sub(tp, p_off), 0.55)), 0xFFE040)
+      end
+    end
+  end
 end
 
 -- the panel on the left: the tools (a list, as the lists of bm Mesh), the
@@ -1190,8 +1256,24 @@ local function draw_panel()
   local t = (brush.rot > 0 and (brush.rot * 90 .. "\248 ") or "") .. (brush.flip and "mirror" or "")
   if t ~= "" then print(t, 104, 176, C.DIM) end
   T.chip_hint("tab", "Y", "tiles", 16, 192)
-  -- the sheet around the brush
-  if not brush.c then
+  -- the sheet around the brush (or 4x2 quick UV tile dock)
+  if bd.dock then
+    local sz = brush.size or 16
+    local tw, th = 28, 18
+    for row = 0, 1 do
+      for col = 0, 3 do
+        local idx = row * 4 + col
+        local tx = (col * sz) % max(sz, sheet_w)
+        local ty = (row * sz) % max(sz, sheet_h)
+        local gx, gy = 16 + col * (tw + 4), 210 + row * (th + 4)
+        U.zone(gx, gy, tw, th, "tdock", idx)
+        rectfill(gx, gy, tw, th, CHK1)
+        sspr(tx, ty, min(sz, max(1, sheet_w - tx)), min(sz, max(1, sheet_h - ty)), gx, gy, tw, th)
+        local active = (not brush.c) and brush.rect[1] == tx and brush.rect[2] == ty
+        rect(gx, gy, tw, th, active and C.CUR or C.DIM)
+      end
+    end
+  elseif not brush.c then
     local vw, vh = PANEL_W - 32, 40
     local sx = clamp(brush.rect[1] + brush.rect[3] // 2 - vw // 2, 0, max(0, sheet_w - vw))
     local sy = clamp(brush.rect[2] + brush.rect[4] // 2 - vh // 2, 0, max(0, sheet_h - vh))
@@ -1230,11 +1312,13 @@ build = {
     { "z / home", "the whole model" },
     { "v", "view" },
     { "b", "the faces from behind" },
+    { "shift+t / shift+u", "quick UV dock / UV checker" },
     "select (3)",
     { "up down left right", "the face" },
     { "space", "choose" },
     { "a / c", "all / all joined" },
     { "g", "move" },
+    { "x / shift+e", "extrude / bevel sharp edges" },
     { "r / t / m", "turn / flip / mirror" },
     { "n", "the other side" },
     { "enter / u", "the tile on them / turn it" },
@@ -1330,6 +1414,8 @@ function build.key(k)
   if k == "z" or k == "0" or k == "home" then frame_model(); return end
   if k == "v" then bd.view = bd.view % #VIEWS + 1; say("view: " .. VIEWS[bd.view], C.ACC, 60); return end
   if k == "b" then bd.back = not bd.back; say(bd.back and "the faces seen from behind show, darker" or "faces from one side, as on the console", C.ACC, 90); return end
+  if k == "T" then bd.dock = not bd.dock; say(bd.dock and "quick UV tile dock on" or "quick UV tile dock off", C.ACC, 60); return end
+  if k == "U" then bd.uvcheck = not bd.uvcheck; say(bd.uvcheck and "UV checker overlay on" or "UV checker overlay off", C.ACC, 60); return end
   if k == "r" and tool <= 2 then brush.rot = (brush.rot + 1) % 4; return end
   if k == "h" then brush.flip = not brush.flip; return end
   if k == "k" and tool <= 2 then
@@ -1501,6 +1587,17 @@ function build.mouse()
       local y, p = T.gizmo_view_yaw_pitch(z.a)
       bd.cam.yaw, bd.yaw_to, bd.cam.pitch = y, y, clamp(p, -1.45, 0.3)
       return
+    elseif z and z.kind == "tdock" then
+      local sz = brush.size or 16
+      local idx = z.a or 0
+      local col, row = idx % 4, idx // 4
+      local tx = (col * sz) % max(sz, sheet_w)
+      local ty = (row * sz) % max(sz, sheet_h)
+      brush.c = nil
+      brush.rect = { tx, ty, sz, sz }
+      brush.tw, brush.th = 1, 1
+      say(string.format("tile %d,%d %dx%d", tx, ty, sz, sz), C.ACC, 60)
+      return
     end
   end
   local view = U.inside(168, 48, W - 168, HINT_Y - 48)
@@ -1556,7 +1653,8 @@ function build.menu_items()
       end
     end
   elseif t == 3 then
-    list = { { "Choose", " " }, { "All / none", "a" }, { "All joined", "c" }, { "Move", "g" }, { "Copy", "d" },
+    list = { { "Choose", " " }, { "All / none", "a" }, { "All joined", "c" }, { "Move", "g" }, { "Extrude (0.5)", "x" },
+             { "Bevel sharp edges...", "E" }, { "Copy", "d" },
              { "Bigger", "." }, { "Smaller", "," }, { "Scale axis: all/x/y/z", "p" }, { "Mirror copy (symmetry)", "l" },
              { "Turn", "r" }, { "Mirror", "m" }, { "Flip the diagonal of a quad", "f" }, { "New texture", "\n" }, { "Delete", "\b" } }
   elseif t == 4 then
@@ -1569,6 +1667,8 @@ function build.menu_items()
   list[#list + 1] = "-"
   list[#list + 1] = { "Frame the model", "z" }
   list[#list + 1] = { "View: " .. VIEWS[bd.view % #VIEWS + 1], "v" }
+  list[#list + 1] = { bd.dock and "Quick UV dock: off" or "Quick UV dock: on", "T" }
+  list[#list + 1] = { bd.uvcheck and "UV checker: off" or "UV checker: on", "U" }
   return list
 end
 
@@ -1716,6 +1816,9 @@ models_page = {
     { "del", "delete (twice)" },
     { "pgup / pgdn", "move it up / down the list" },
     { "-", "fewer triangles (reduce)" },
+    { "h", "collision hull (_col)" },
+    { "shift+l", "bake LODs (_l1 50%, _l2 25%)" },
+    { "p", "parametric pipe model" },
     { "m", "a model from a picture" },
     { "i", "the texture margin (inset)" },
     { "+", "zoom in" },
@@ -1782,6 +1885,59 @@ function models_page.key(k)
     say("map class: " .. T.model_class(m) .. " (solid blocks, floor can be walked on, decor has no collision)", C.ACC, 150)
   elseif k == "m" then
     T.picture_chooser()
+  elseif k == "p" then
+    T.ask("parametric pipe", "box 1 1 1 | bevel 0.1 | ground", function(t)
+      if not t or t == "" then return end
+      local geo, err = T.G.eval_pipe(t)
+      if not geo then say("pipe error: " .. tostring(err), C.ERR, 150); return end
+      local nm = { name = T.unique_name("pipe"), faces = T.geo_to_studio(geo), dirty = true, mflags = 0 }
+      table.insert(S.models, nm)
+      S.undo, S.redo = {}, {}
+      T.sync(); choose_model(#S.models); S.dirty = true
+      say("pipe " .. nm.name .. " (" .. #geo.f .. " tris)", C.ACC, 150)
+    end)
+  elseif k == "h" and m and #m.faces > 0 then
+    local specs = {
+      { "Box (AABB)", "box" },
+      { "Cylinder (8-sided)", "cylinder" },
+      { "Capsule", "capsule" },
+      { "Convex hull (<= 52 tris)", "hull" },
+    }
+    local rows = {}
+    for _, spc in ipairs(specs) do
+      rows[#rows + 1] = { spc[1], function()
+        local src = T.studio_to_geo(m.faces)
+        local hgeo = T.G.collision_hull(src, spc[2], 0x60D080)
+        local stem = m.name:sub(1, 12)
+        local hname = T.unique_name(stem .. "_col")
+        local hm = { name = hname, faces = T.geo_to_studio(hgeo), dirty = true, mflags = 2 }
+        table.insert(S.models, S.cur + 1, hm)
+        S.undo, S.redo = {}, {}
+        T.sync(); choose_model(S.cur + 1); S.dirty = true
+        say("collision hull " .. hname .. " (" .. spc[2] .. ", solid, " .. #hgeo.f .. " tris)", C.ACC, 180)
+      end }
+    end
+    T.choose("Collision hull for " .. m.name, rows, 1)
+  elseif k == "L" and m and #m.faces > 0 then
+    if m.dirty or not m.mc then T.encode_mesh(m) end
+    local base_nt = m.nt or #m.faces
+    if base_nt < 4 then say("too few triangles to bake LODs", C.DIM, 120); return end
+    local stem = m.name:sub(1, 13)
+    local made = {}
+    for _, spec in ipairs({ { "_l1", 0.5 }, { "_l2", 0.25 } }) do
+      local target = max(2, math.floor(base_nt * spec[2]))
+      local nm = { name = T.unique_name(stem .. spec[1]), faces = {}, dirty = true, mflags = m.mflags }
+      if m.mc then nm.faces, nm.rig = T.decode_model(m.mc, m.ac) else nm.faces = T.deep(m.faces) end
+      local nt = T.reduce_model(nm, target)
+      if nt then
+        table.insert(S.models, nm)
+        made[#made + 1] = nm.name .. ":" .. nt
+      end
+    end
+    if #made == 0 then say("cannot bake LODs", C.ERR, 120); return end
+    S.undo, S.redo = {}, {}
+    T.sync(); S.dirty = true
+    say("baked LODs " .. table.concat(made, ", "), C.ACC, 200)
   elseif k == "-" and m and m.nt and m.nt > 1 then
     -- the reducer (core/src/bm/decimate.c): the triangles wanted, half by default
     T.ask("triangles (now " .. m.nt .. "; about " .. T.TRIS_60FPS .. " a scene for 60 fps on the Pi Zero W)", tostring(m.nt // 2),
@@ -1828,7 +1984,8 @@ end
 
 function models_page.menu_items()
   return { { "Build it", "\n" }, { "New model", "n" }, { "Rename...", "r" }, { "Duplicate", "d" },
-           { "Delete (twice)", "del" }, { "Fewer triangles...", "-" }, { "Model from a picture...", "m" }, { "Map class (solid / floor / decor)", "c" },
+           { "Delete (twice)", "del" }, { "Fewer triangles...", "-" }, { "Collision hull (_col)...", "h" },
+           { "Bake LODs (_l1, _l2)", "L" }, { "Parametric pipe...", "p" }, { "Model from a picture...", "m" }, { "Map class (solid / floor / decor)", "c" },
            { "Texture margin", "i" } }
 end
 

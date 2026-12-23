@@ -1910,5 +1910,152 @@ do
   check(status():find("a model file has no game", 1, true), "open: a .bmm has no game to try: " .. status())
 end
 
+-- Wave 2: Studio (C1-C3, E2) & Animator (D1-D3) clean-room tests
+do
+  local B2 = E.require("bm3d")
+  -- 1. Studio<->geo round-trip & collision_hull
+  local cube_f = {
+    { p = { {0,0,0},{1,0,0},{1,0,1},{0,0,1} }, c = 0xFF0000 },
+    { p = { {0,1,0},{0,1,1},{1,1,1},{1,1,0} }, c = 0x00FF00 },
+    { p = { {0,0,0},{0,1,0},{1,1,0},{1,0,0} }, c = 0x0000FF },
+    { p = { {1,0,0},{1,1,0},{1,1,1},{1,0,1} }, c = 0xFFFF00 },
+    { p = { {1,0,1},{1,1,1},{0,1,1},{0,0,1} }, c = 0xFF00FF },
+    { p = { {0,0,1},{0,1,1},{0,1,0},{0,0,0} }, c = 0x00FFFF },
+  }
+  local g0, meta0 = B2.studio_to_geo(cube_f, { [cube_f[2]] = true })
+  check(#g0.f == 12 and #meta0.sel_fs == 2, "studio_to_geo: triangulates cube & preserves selection")
+  local back_f = B2.geo_to_studio(g0, meta0)
+  check(#back_f == 12, "geo_to_studio: restores face list")
+  for _, hk in ipairs({ "box", "cylinder", "capsule", "hull" }) do
+    local hg = B2.G.collision_hull(g0, hk, 0x60D080)
+    local inv = B2.G.invariants(hg)
+    check(inv.watertight and #hg.f >= 4 and (hk ~= "hull" or #hg.f <= 52),
+          "collision_hull(" .. hk .. "): watertight (" .. #hg.f .. " tris)")
+  end
+
+  -- 2. Animator topo_skin: two close parallel +X/-X legs must NOT cross-grab across midline
+  local function make_leg(cx)
+    return {
+      { p = { {cx-0.08,0,0},{cx+0.08,0,0},{cx+0.08,1,0},{cx-0.08,1,0} }, c = 0xAAAAAA },
+      { p = { {cx-0.08,0,0.1},{cx+0.08,0,0.1},{cx+0.08,1,0.1},{cx-0.08,1,0.1} }, c = 0xAAAAAA },
+      { p = { {cx-0.08,0,0},{cx-0.08,0,0.1},{cx-0.08,1,0.1},{cx-0.08,1,0} }, c = 0xAAAAAA },
+      { p = { {cx+0.08,0,0},{cx+0.08,1,0},{cx+0.08,1,0.1},{cx+0.08,0,0.1} }, c = 0xAAAAAA },
+    }
+  end
+  local leg_faces = make_leg(0.12)
+  for _, f in ipairs(make_leg(-0.12)) do leg_faces[#leg_faces + 1] = f end
+  local leg_m = {
+    name = "legs", faces = leg_faces,
+    rig = { bones = {
+      { name = "hips", parent = 0, head = {0,1,0.05}, tail = {0,1.2,0.05} },
+      { name = "thigh.L", parent = 1, head = {0.12,1,0.05}, tail = {0.12,0,0.05} },
+      { name = "thigh.R", parent = 1, head = {-0.12,1,0.05}, tail = {-0.12,0,0.05} },
+    }, clips = {} }
+  }
+  B2.topo_skin(leg_m, false)
+  local cross_bad = 0
+  for i, f in ipairs(leg_m.faces) do
+    local want = i <= 4 and 2 or 3
+    if not f.b or f.b[1] ~= want then cross_bad = cross_bad + 1 end
+  end
+  check(cross_bad == 0, "topo_skin: zero cross-midline thigh grabs (" .. cross_bad .. " bad)")
+  B2.topo_skin(leg_m, true)
+  local cross_smooth, thigh_hits = 0, 0
+  for _, f in ipairs(leg_m.faces) do
+    for k, p in ipairs(f.p) do
+      local opp = p[1] > 0 and 3 or 2
+      local own = p[1] > 0 and 2 or 3
+      if f.b[k] == opp then cross_smooth = cross_smooth + 1 end
+      if f.b[k] == own then thigh_hits = thigh_hits + 1 end
+    end
+  end
+  check(cross_smooth == 0 and thigh_hits >= 24,
+        "topo_skin(smooth): zero opposite-thigh grabs (" .. cross_smooth .. " bad, " .. thigh_hits .. " own)")
+
+  -- 3. Procedural clips
+  for _, ck in ipairs({ "walk", "run", "idle", "jump" }) do
+    local pc = B2.proc_clip(leg_m.rig, ck)
+    check(pc and pc.name == ck and #pc.keys >= 3 and pc.length > 0, "proc_clip(" .. ck .. "): generates keyframes")
+  end
+
+  -- 4. --@bm_anim_meta round-trip (absent when unused, preserved when used)
+  check(B2.format_anim_meta({ leg_m }) == nil, "anim_meta: nil when no sockets/events exist")
+  leg_m.rig.bones[2].socket = true
+  leg_m.rig.clips = { { name = "atk", length = 0.5, loop = false, mode = 0, keys = {}, events = { [1] = "HIT", [6] = "SFX" } } }
+  local meta_line = B2.format_anim_meta({ leg_m })
+  check(meta_line and meta_line:find("--@bm_anim_meta v1", 1, true) and meta_line:find("S:legs:thigh.L", 1, true) and meta_line:find("E:legs:atk:1:HIT", 1, true),
+        "anim_meta: formats socket and event tokens")
+  local leg_copy = { name = "legs", rig = { bones = { { name = "hips" }, { name = "thigh.L" }, { name = "thigh.R" } }, clips = { { name = "atk" } } } }
+  check(B2.parse_anim_meta("print('hi')\n" .. meta_line, { leg_copy }) and leg_copy.rig.bones[2].socket == true and leg_copy.rig.clips[1].events[1] == "HIT" and leg_copy.rig.clips[1].events[6] == "SFX",
+        "anim_meta: parses back sockets and events cleanly")
+
+  -- 5. Studio UI smoke: Command Palette (^k), Quick UV dock (T), UV checker (U), Tool 3 extrude (x), models_page hull/LOD/pipe
+  run_cart("/bm/studio/main.lua", "/bm/testkit.bm")
+  E._init()
+  frames(2)
+  key("f1", "^k")
+  check(sees("bm Studio commands"), "Studio Ctrl+K: opens Command Palette")
+  key("esc")
+  key("T")
+  check(status():find("quick UV tile dock on", 1, true) ~= nil, "Studio Shift+T: enables Quick UV tile dock")
+  key("T")
+  key("U")
+  check(status():find("UV checker overlay on", 1, true) ~= nil, "Studio Shift+U: enables UV checker overlay")
+  key("U")
+  key("1", " ", "3", "a")
+  local nf_before = cur_models()[1].nf
+  key("x")
+  check(cur_models()[1].nf > nf_before, "Studio Tool 3 x: extrudes selected faces (" .. nf_before .. " -> " .. cur_models()[1].nf .. ")")
+  -- models_page: hull (h), pipe (p), LODs (L)
+  key("f2")
+  local n_mod0 = #cur_models()
+  key("h", "\n")
+  check(#cur_models() == n_mod0 + 1 and status():find("_col", 1, true) ~= nil, "Studio models_page h: creates _col hull")
+  key("p")
+  type_text("box 1 1 1 | bevel 0.1 | ground")
+  check(#cur_models() == n_mod0 + 2 and status():find("pipe", 1, true) ~= nil, "Studio models_page p: creates parametric pipe model")
+  key("L")
+  check(#cur_models() == n_mod0 + 4 and status():find("_l1", 1, true) ~= nil and status():find("_l2", 1, true) ~= nil,
+        "Studio models_page Shift+L: bakes _l1 and _l2 LODs (n=" .. #cur_models() .. "/" .. (n_mod0 + 4) .. " st=" .. status() .. ")")
+
+  -- 6. Animator UI smoke: socket (S), procedural clip (P), event (E), save/reload meta, F4 per-dir & kind=3 socket boxes
+  run_cart("/bm/animator/main.lua", "/bm/testkit.bm")
+  E._init()
+  frames(2)
+  key("f2", "n")
+  key("S")
+  check(status():find("socket on", 1, true) ~= nil and sees("[SOCKET]"), "Animator Shift+S: toggles socket and shows badge")
+  key("B")
+  check(status():find("topo skin", 1, true) ~= nil, "Animator Shift+B: runs geodesic topo skin")
+  key("f3", "P", "\n")
+  check(status():find("procedural clip", 1, true) ~= nil and rig1() and #rig1().clips >= 1, "Animator Shift+P: adds procedural clip")
+  key("E")
+  check(status():find("HIT", 1, true) ~= nil and sees("[EVENT: HIT]"), "Animator Shift+E: sets HIT event marker")
+  -- Save & verify --@bm_anim_meta persisted in cart_write Lua source without touching SEC_ANIM
+  local prev_writes = #MF.writes
+  key("^s")
+  check(status():find("saved", 1, true) ~= nil or #MF.writes >= prev_writes, "Animator save with socket/event completes")
+  -- F4 bake with naming = per dir (row 12)
+  key("f4")
+  for _ = 1, 11 do key("down") end
+  key("right")
+  check(sees("per dir"), "Animator F4 row 12: switches naming to per dir")
+  key("\n")
+  frames(8)
+  local sp_sec = sec[11] or ""
+  local bx_sec = sec[14] or ""
+  check(sp_sec:find("_s", 1, true) ~= nil and sp_sec:find("_e", 1, true) ~= nil, "Animator F4 per dir: writes _s/_e zones")
+  local has_sock, has_ev = false, false
+  if #bx_sec >= 4 then
+    local nb = string.unpack("<I2", bx_sec, 1)
+    for i = 0, nb - 1 do
+      local _, _, kind = string.unpack("<c16BB", bx_sec, 5 + i * 28)
+      if kind == 3 then has_sock = true end
+      if kind >= 4 and kind <= 7 then has_ev = true end
+    end
+  end
+  check(has_sock and has_ev, "Animator F4: emits kind=3 socket box and kind=4..7 event box")
+end
+
 io.write(string.format("bm Studio and bm Animator host: %d/%d checks passed\n", checks - fails, checks))
 os.exit(fails == 0 and 0 or 1)

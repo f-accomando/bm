@@ -2574,7 +2574,7 @@ function T.load_project(path)
   else
     local p, e = cart_load(path)
     if not p then say("cannot open " .. path .. ": " .. tostring(e), C.ERR); return false end
-    S.proj = { title = p.title, author = p.author, res = p.res, path = path,
+    S.proj = { title = p.title, author = p.author, res = p.res, path = path, lua = p.lua,
                sheet_w = p.sheet_w, sheet_h = p.sheet_h, palette = p.palette }
     parts, ins = T.split_mesh(cart_data(SEC_MESH))
     rigs = T.split_anim(cart_data(SEC_ANIM))
@@ -2594,6 +2594,8 @@ function T.load_project(path)
     end
     S.models[#S.models + 1] = m
   end
+  S.anim_had_meta = T.parse_anim_meta and T.parse_anim_meta(S.proj.lua, S.models) or false
+  S.anim_meta_dirty = false
   S.undo, S.redo = {}, {}
   S.dirty, S.sheet_dirty = false, false
   if #S.models == 0 and A.empty_model then T.new_model("model") end
@@ -2610,6 +2612,7 @@ end
 function T.new_project(title)
   S.proj = { title = title or "New 3D project", author = "", res = "640x360" }
   S.models, S.undo, S.redo, S.inset = {}, {}, {}, 0.25
+  S.anim_had_meta, S.anim_meta_dirty = false, false
   T.new_model("model")
   T.sync()
   T.select_model(1)
@@ -2636,15 +2639,30 @@ function T.save_to(path, from)
   local new = not S.proj.path or S.proj.bmm   -- a .bmm saved as a project: a new cartridge with the viewer
   local t = { sections = { [SEC_MESH] = cart_data(SEC_MESH) or false, [SEC_ANIM] = cart_data(SEC_ANIM) or false },
               title = S.proj.title, author = S.proj.author }
+  local function strip_meta(src)
+    return (src or ""):gsub("\r?\n%-%-@bm_anim_meta v1[^\r\n]*$", ""):gsub("^%-%-@bm_anim_meta v1[^\r\n]*\r?\n?", "")
+  end
+  local meta = T.format_anim_meta and T.format_anim_meta(S.models) or nil
   if new then
-    t.lua, t.from, t.res = A.viewer, false, S.proj.res
+    local base = strip_meta(A.viewer)
+    t.lua, t.from, t.res = meta and (base:gsub("\n*$", "\n") .. meta) or base, false, S.proj.res
   elseif from then
     t.from = from
+    if (meta ~= nil or S.anim_had_meta or S.anim_meta_dirty) and S.proj.lua ~= nil then
+      local base = strip_meta(S.proj.lua)
+      t.lua = meta and (base:gsub("\n*$", "\n") .. meta) or base
+    end
+  elseif (meta ~= nil or S.anim_had_meta or S.anim_meta_dirty) and S.proj.lua ~= nil then
+    local base = strip_meta(S.proj.lua)
+    t.lua = meta and (base:gsub("\n*$", "\n") .. meta) or base
   end
   if new or S.sheet_dirty then t.sheet, t.palette = true, S.proj.palette end
   ok, e = cart_write(path, t)
   if not ok then say("save failed: " .. tostring(e), C.ERR); return false end
   if type(e) == "string" then path = e end      -- the editable copy of a game, or a new project
+  if t.lua ~= nil then S.proj.lua = t.lua end
+  S.anim_had_meta = (meta ~= nil)
+  S.anim_meta_dirty = false
   S.proj.path, S.proj.bmm = path, nil
   S.dirty, S.sheet_dirty = false, false
   say(U.saved_text(path), C.ACC)
@@ -5351,6 +5369,937 @@ function G.repair(it, opts)
     inv = G.invariants(it)
   end
   return { welded = welded, dropped = dropped, flipped = flipped, filled = filled, inv = inv }
+end
+
+----------------------------------------------------------------- Wave 2: Studio bridge & collision hulls (clean-room)
+
+-- Convert Studio face list into indexed geo item {v, f, vb} plus metadata.
+-- sel_set is an optional map {[face_table] = true}; meta.sel_fs collects triangle indices.
+function T.studio_to_geo(faces, sel_set)
+  local it = { v = {}, f = {}, vb = {} }
+  local map, sel_fs, has_b = {}, {}, false
+  local function vid(p, b)
+    local k = T.pkey(p)
+    local id = map[k]
+    if not id then
+      id = #it.v + 1
+      map[k] = id
+      it.v[id] = { p[1], p[2], p[3] }
+      if b then it.vb[id] = b; has_b = true end
+    end
+    return id
+  end
+  for fi, f in ipairs(faces or {}) do
+    local n = f.p and #f.p or 0
+    if n >= 3 then
+      local is_sel = sel_set and sel_set[f] and true or false
+      local col = f.c or 0xA0A8B8
+      for t = 2, n - 1 do
+        local a = vid(f.p[1], f.b and f.b[1])
+        local b = vid(f.p[t], f.b and f.b[t])
+        local c = vid(f.p[t + 1], f.b and f.b[t + 1])
+        if a ~= b and b ~= c and a ~= c then
+          local uv
+          if f.uv and f.uv[1] and f.uv[t] and f.uv[t + 1] then
+            uv = { f.uv[1][1], f.uv[1][2], f.uv[t][1], f.uv[t][2], f.uv[t + 1][1], f.uv[t + 1][2] }
+          end
+          it.f[#it.f + 1] = uv and { a, b, c, col, uv } or { a, b, c, col }
+          if is_sel then sel_fs[#sel_fs + 1] = #it.f end
+        end
+      end
+    end
+  end
+  if not has_b then it.vb = nil end
+  return it, { sel_fs = sel_fs }
+end
+
+-- Convert indexed geo item {v, f, vb} back to Studio faces.
+function T.geo_to_studio(it, meta)
+  local out = {}
+  local has_b = it.vb ~= nil
+  for _, f in ipairs(it.f or {}) do
+    local p1, p2, p3 = it.v[f[1]], it.v[f[2]], it.v[f[3]]
+    if p1 and p2 and p3 then
+      local sf = {
+        p = { { p1[1], p1[2], p1[3] }, { p2[1], p2[2], p2[3] }, { p3[1], p3[2], p3[3] } },
+      }
+      if f[5] then
+        local u = f[5]
+        sf.uv = { { u[1], u[2] }, { u[3], u[4] }, { u[5], u[6] } }
+      else
+        sf.c = f[4] or 0xA0A8B8
+      end
+      if has_b then
+        sf.b = { it.vb[f[1]] or 1, it.vb[f[2]] or 1, it.vb[f[3]] or 1 }
+      end
+      out[#out + 1] = sf
+    end
+  end
+  return out
+end
+
+-- Clean-room 3D collision hull generator: "box", "cylinder", "capsule", "hull".
+-- Produces a watertight, outward-oriented geo item (convex hull capped <= 52 tris).
+function G.collision_hull(it, kind, col)
+  kind = kind or "box"
+  col = col or 0x60D080
+  local vs = it and it.v or {}
+  if #vs == 0 then
+    local empty = { v = {}, f = {} }
+    G.primitive(empty, "box", { 0, 0.5, 0 }, { 1, 1, 1 }, col)
+    return empty
+  end
+  local x0, y0, z0 = vs[1][1], vs[1][2], vs[1][3]
+  local x1, y1, z1 = x0, y0, z0
+  for i = 2, #vs do
+    local p = vs[i]
+    if p[1] < x0 then x0 = p[1] elseif p[1] > x1 then x1 = p[1] end
+    if p[2] < y0 then y0 = p[2] elseif p[2] > y1 then y1 = p[2] end
+    if p[3] < z0 then z0 = p[3] elseif p[3] > z1 then z1 = p[3] end
+  end
+  local dx, dy, dz = max(x1 - x0, 0.05), max(y1 - y0, 0.05), max(z1 - z0, 0.05)
+  local cx, cy, cz = (x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5
+  local out = { v = {}, f = {} }
+
+  if kind == "box" then
+    local hx, hy, hz = dx * 0.5, dy * 0.5, dz * 0.5
+    out.v = {
+      { cx - hx, cy - hy, cz - hz }, { cx + hx, cy - hy, cz - hz },
+      { cx + hx, cy - hy, cz + hz }, { cx - hx, cy - hy, cz + hz },
+      { cx - hx, cy + hy, cz - hz }, { cx + hx, cy + hy, cz - hz },
+      { cx + hx, cy + hy, cz + hz }, { cx - hx, cy + hy, cz + hz },
+    }
+    local quads = {
+      { 1, 2, 3, 4 }, { 5, 8, 7, 6 },
+      { 1, 5, 6, 2 }, { 2, 6, 7, 3 },
+      { 3, 7, 8, 4 }, { 4, 8, 5, 1 },
+    }
+    for _, q in ipairs(quads) do
+      out.f[#out.f + 1] = { q[1], q[2], q[3], col }
+      out.f[#out.f + 1] = { q[1], q[3], q[4], col }
+    end
+    G.orient(out, { cx, cy, cz })
+    return out
+  elseif kind == "cylinder" then
+    local segs = 8
+    local rx, rz = dx * 0.5, dz * 0.5
+    local hy = dy * 0.5
+    local b0, t0 = 1, segs + 1
+    for i = 0, segs - 1 do
+      local a = i * math.pi * 2 / segs
+      out.v[i + 1] = { cx + math.cos(a) * rx, cy - hy, cz + math.sin(a) * rz }
+      out.v[segs + i + 1] = { cx + math.cos(a) * rx, cy + hy, cz + math.sin(a) * rz }
+    end
+    local bc, tc = #out.v + 1, #out.v + 2
+    out.v[bc] = { cx, cy - hy, cz }
+    out.v[tc] = { cx, cy + hy, cz }
+    for i = 0, segs - 1 do
+      local j = (i + 1) % segs
+      local a, b, c, d = b0 + i, b0 + j, t0 + j, t0 + i
+      out.f[#out.f + 1] = { a, d, c, col }
+      out.f[#out.f + 1] = { a, c, b, col }
+      out.f[#out.f + 1] = { bc, a, b, col }
+      out.f[#out.f + 1] = { tc, c, d, col }
+    end
+    G.orient(out, { cx, cy, cz })
+    return out
+  elseif kind == "capsule" then
+    local segs = 8
+    local r = max(dx, dz) * 0.5
+    local h_mid = max(0.02, dy - 2 * r)
+    local y_bot, y_top = cy - h_mid * 0.5, cy + h_mid * 0.5
+    local rings = {
+      { y_bot - r * 0.6, r * 0.72 },
+      { y_bot, r },
+      { y_top, r },
+      { y_top + r * 0.6, r * 0.72 },
+    }
+    local rp = #rings
+    for ri = 1, rp do
+      for i = 0, segs - 1 do
+        local a = i * math.pi * 2 / segs
+        out.v[#out.v + 1] = { cx + math.cos(a) * rings[ri][2], rings[ri][1], cz + math.sin(a) * rings[ri][2] }
+      end
+    end
+    local bc, tc = #out.v + 1, #out.v + 2
+    out.v[bc] = { cx, y_bot - r, cz }
+    out.v[tc] = { cx, y_top + r, cz }
+    for ri = 0, rp - 2 do
+      for i = 0, segs - 1 do
+        local j = (i + 1) % segs
+        local a = ri * segs + i + 1
+        local b = ri * segs + j + 1
+        local c = (ri + 1) * segs + j + 1
+        local d = (ri + 1) * segs + i + 1
+        out.f[#out.f + 1] = { a, d, c, col }
+        out.f[#out.f + 1] = { a, c, b, col }
+      end
+    end
+    for i = 0, segs - 1 do
+      local j = (i + 1) % segs
+      out.f[#out.f + 1] = { bc, i + 1, j + 1, col }
+      out.f[#out.f + 1] = { tc, (rp - 1) * segs + j + 1, (rp - 1) * segs + i + 1, col }
+    end
+    G.orient(out, { cx, cy, cz })
+    return out
+  end
+
+  -- "hull": clean-room incremental 3D convex hull over <= 26 extreme support points
+  local dirs = {}
+  for sx = -1, 1 do
+    for sy = -1, 1 do
+      for sz = -1, 1 do
+        if sx ~= 0 or sy ~= 0 or sz ~= 0 then
+          dirs[#dirs + 1] = { sx, sy, sz }
+        end
+      end
+    end
+  end
+  local pts, seen = {}, {}
+  for _, d in ipairs(dirs) do
+    local best_i, best_v = 1, -1e30
+    for i = 1, #vs do
+      local p = vs[i]
+      local s = p[1] * d[1] + p[2] * d[2] + p[3] * d[3]
+      if s > best_v then best_v, best_i = s, i end
+    end
+    local p = vs[best_i]
+    local k = string.format("%.4f,%.4f,%.4f", p[1], p[2], p[3])
+    if not seen[k] then
+      seen[k] = true
+      pts[#pts + 1] = { p[1], p[2], p[3] }
+    end
+  end
+  if #pts < 4 then return G.collision_hull(it, "box", col) end
+
+  local function vsub(a, b) return { a[1] - b[1], a[2] - b[2], a[3] - b[3] } end
+  local function vcross(a, b)
+    return { a[2] * b[3] - a[3] * b[2], a[3] * b[1] - a[1] * b[3], a[1] * b[2] - a[2] * b[1] }
+  end
+  local function vdot(a, b) return a[1] * b[1] + a[2] * b[2] + a[3] * b[3] end
+  local function vlen(a) return math.sqrt(a[1] * a[1] + a[2] * a[2] + a[3] * a[3]) end
+
+  -- Initial non-degenerate tetrahedron
+  local i0, i1 = 1, 2
+  local max_d = -1
+  for i = 2, #pts do
+    local d = vlen(vsub(pts[i], pts[i0]))
+    if d > max_d then max_d, i1 = d, i end
+  end
+  if max_d < 1e-5 then return G.collision_hull(it, "box", col) end
+  local e01 = vsub(pts[i1], pts[i0])
+  local i2, max_a = 1, -1
+  for i = 1, #pts do
+    if i ~= i0 and i ~= i1 then
+      local a = vlen(vcross(e01, vsub(pts[i], pts[i0])))
+      if a > max_a then max_a, i2 = a, i end
+    end
+  end
+  if max_a < 1e-5 then return G.collision_hull(it, "box", col) end
+  local n0 = vcross(e01, vsub(pts[i2], pts[i0]))
+  local nlen = vlen(n0)
+  n0 = { n0[1] / nlen, n0[2] / nlen, n0[3] / nlen }
+  local i3, max_h = 1, -1
+  for i = 1, #pts do
+    if i ~= i0 and i ~= i1 and i ~= i2 then
+      local h = math.abs(vdot(n0, vsub(pts[i], pts[i0])))
+      if h > max_h then max_h, i3 = h, i end
+    end
+  end
+  if max_h < 1e-5 then return G.collision_hull(it, "box", col) end
+
+  local hcen = {
+    (pts[i0][1] + pts[i1][1] + pts[i2][1] + pts[i3][1]) * 0.25,
+    (pts[i0][2] + pts[i1][2] + pts[i2][2] + pts[i3][2]) * 0.25,
+    (pts[i0][3] + pts[i1][3] + pts[i2][3] + pts[i3][3]) * 0.25,
+  }
+  local function make_face(a, b, c)
+    local n = vcross(vsub(pts[b], pts[a]), vsub(pts[c], pts[a]))
+    local l = vlen(n)
+    if l < 1e-9 then return nil end
+    n = { n[1] / l, n[2] / l, n[3] / l }
+    if vdot(n, vsub(pts[a], hcen)) < 0 then
+      b, c = c, b
+      n = { -n[1], -n[2], -n[3] }
+    end
+    return { a, b, c, n = n, d = vdot(n, pts[a]) }
+  end
+  local faces = {
+    make_face(i0, i1, i2), make_face(i0, i1, i3),
+    make_face(i1, i2, i3), make_face(i2, i0, i3),
+  }
+  local used = { [i0] = true, [i1] = true, [i2] = true, [i3] = true }
+  local eps = max(dx, dy, dz) * 1e-4
+
+  -- Add extreme points while keeping face count <= 52
+  for pi = 1, #pts do
+    if not used[pi] and #faces <= 48 then
+      local p = pts[pi]
+      local vis, keep = {}, {}
+      for fi, f in ipairs(faces) do
+        if vdot(f.n, p) - f.d > eps then
+          vis[#vis + 1] = f
+        else
+          keep[#keep + 1] = f
+        end
+      end
+      if #vis > 0 then
+        local ecount, eorder = {}, {}
+        for _, f in ipairs(vis) do
+          for k = 1, 3 do
+            local u, v = f[k], f[k % 3 + 1]
+            local rk = v .. ":" .. u
+            if ecount[rk] then
+              ecount[rk] = ecount[rk] + 1
+            else
+              local fk = u .. ":" .. v
+              ecount[fk] = (ecount[fk] or 0) + 1
+              eorder[#eorder + 1] = { u, v, fk }
+            end
+          end
+        end
+        local added = 0
+        local new_faces = {}
+        for _, e in ipairs(eorder) do
+          if ecount[e[3]] == 1 then
+            local nf = make_face(e[1], e[2], pi)
+            if nf then new_faces[#new_faces + 1] = nf; added = added + 1 end
+          end
+        end
+        if added >= 3 and #keep + added <= 52 then
+          for _, nf in ipairs(new_faces) do keep[#keep + 1] = nf end
+          faces = keep
+          used[pi] = true
+        end
+      end
+    end
+  end
+
+  local remap, ov = {}, {}
+  for _, f in ipairs(faces) do
+    local tri = {}
+    for k = 1, 3 do
+      local vi = f[k]
+      if not remap[vi] then
+        remap[vi] = #ov + 1
+        ov[#ov + 1] = { pts[vi][1], pts[vi][2], pts[vi][3] }
+      end
+      tri[k] = remap[vi]
+    end
+    out.f[#out.f + 1] = { tri[1], tri[2], tri[3], col }
+  end
+  out.v = ov
+  G.orient(out, hcen)
+  local inv = G.invariants(out)
+  if not inv.watertight or #out.f < 4 or #out.f > 52 then
+    return G.collision_hull(it, "box", col)
+  end
+  return out
+end
+
+----------------------------------------------------------------- Wave 2: Animator helpers (clean-room)
+
+local function anim_enc_tok(s)
+  return (tostring(s or ""):gsub("([^%w_%-%.])", function(c)
+    return string.format("%%%02X", c:byte())
+  end))
+end
+
+local function anim_dec_tok(s)
+  return (tostring(s or ""):gsub("%%(%x%x)", function(h)
+    return string.char(tonumber(h, 16))
+  end))
+end
+
+local function anim_bone_side(name)
+  local n = name or ""
+  if n:match("[%._%- ][Ll]$") or n:match("^[Ll][%._%- ]") or n:match("[Ll]eft$") then return 1 end
+  if n:match("[%._%- ][Rr]$") or n:match("^[Rr][%._%- ]") or n:match("[Rr]ight$") then return -1 end
+  return 0
+end
+
+local function seg_dist_sq(p, a, b)
+  local abx, aby, abz = b[1] - a[1], b[2] - a[2], b[3] - a[3]
+  local len2 = abx * abx + aby * aby + abz * abz
+  local t = 0
+  if len2 > 1e-10 then
+    t = clamp(((p[1] - a[1]) * abx + (p[2] - a[2]) * aby + (p[3] - a[3]) * abz) / len2, 0, 1)
+  end
+  local dx = p[1] - (a[1] + abx * t)
+  local dy = p[2] - (a[2] + aby * t)
+  local dz = p[3] - (a[3] + abz * t)
+  return dx * dx + dy * dy + dz * dz
+end
+
+-- Topological/geodesic midline-aware auto-skinning (multi-source Dijkstra on welded surface graph).
+function T.topo_skin(m, smooth, list)
+  if not m or not m.rig or #m.rig.bones == 0 then return 0 end
+  local r = m.rig
+  local nb = #r.bones
+  local vp, vmap, adj = {}, {}, {}
+  local function vid(p)
+    local k = T.pkey(p)
+    local id = vmap[k]
+    if not id then
+      id = #vp + 1
+      vmap[k] = id
+      vp[id] = { p[1], p[2], p[3] }
+      adj[id] = {}
+    end
+    return id
+  end
+  local function add_edge(u, v)
+    if u == v then return end
+    local pu, pv = vp[u], vp[v]
+    local dx, dy, dz = pu[1] - pv[1], pu[2] - pv[2], pu[3] - pv[3]
+    local w = math.sqrt(dx * dx + dy * dy + dz * dz)
+    adj[u][v] = w
+    adj[v][u] = w
+  end
+  for _, f in ipairs(m.faces or {}) do
+    local n = f.p and #f.p or 0
+    if n >= 3 then
+      local ids = {}
+      for k = 1, n do ids[k] = vid(f.p[k]) end
+      for k = 1, n do add_edge(ids[k], ids[k % n + 1]) end
+    end
+  end
+  local nv = #vp
+  if nv == 0 then return 0 end
+
+  -- Per-bone geodesic distance with midline barrier for .L/.R bones
+  local gdist = {}
+  local INF = 1e20
+  for bi = 1, nb do
+    local b = r.bones[bi]
+    local side = anim_bone_side(b.name)
+    local dist = {}
+    local raw = {}
+    local min_d = INF
+    for v = 1, nv do
+      local d = math.sqrt(seg_dist_sq(vp[v], b.head, b.tail))
+      raw[v] = d
+      dist[v] = INF
+      local opp = (side == 1 and vp[v][1] < -0.02) or (side == -1 and vp[v][1] > 0.02)
+      if not opp and d < min_d then min_d = d end
+    end
+    -- Binary min-heap { {d, v}, ... }
+    local heap = {}
+    local function hpush(d, v)
+      local i = #heap + 1
+      heap[i] = { d, v }
+      while i > 1 do
+        local p = i // 2
+        if heap[p][1] <= heap[i][1] then break end
+        heap[p], heap[i] = heap[i], heap[p]
+        i = p
+      end
+    end
+    local function hpop()
+      local top = heap[1]
+      local last = heap[#heap]
+      heap[#heap] = nil
+      if #heap > 0 then
+        heap[1] = last
+        local i, n = 1, #heap
+        while true do
+          local l, rr, sm = i * 2, i * 2 + 1, i
+          if l <= n and heap[l][1] < heap[sm][1] then sm = l end
+          if rr <= n and heap[rr][1] < heap[sm][1] then sm = rr end
+          if sm == i then break end
+          heap[i], heap[sm] = heap[sm], heap[i]
+          i = sm
+        end
+      end
+      return top
+    end
+    local thr = (min_d < INF) and (min_d * 1.35 + 1e-4) or INF
+    local seeded = 0
+    for v = 1, nv do
+      local opp = (side == 1 and vp[v][1] < -0.02) or (side == -1 and vp[v][1] > 0.02)
+      if not opp and raw[v] <= thr then
+        dist[v] = raw[v]
+        hpush(raw[v], v)
+        seeded = seeded + 1
+      end
+    end
+    if seeded == 0 then
+      local best_v, best_d = 1, INF
+      for v = 1, nv do
+        if raw[v] < best_d then best_d, best_v = raw[v], v end
+      end
+      dist[best_v] = raw[best_v]
+      hpush(raw[best_v], best_v)
+    end
+    while #heap > 0 do
+      local node = hpop()
+      local cd, u = node[1], node[2]
+      if cd <= dist[u] + 1e-9 then
+        for v, ew in pairs(adj[u]) do
+          local opp = (side == 1 and vp[v][1] < -0.02) or (side == -1 and vp[v][1] > 0.02)
+          local nd = cd + ew + (opp and 1000 or 0)
+          if nd < dist[v] then
+            dist[v] = nd
+            hpush(nd, v)
+          end
+        end
+      end
+    end
+    -- Fallback for disconnected components
+    for v = 1, nv do
+      if dist[v] >= INF * 0.5 then
+        local opp = (side == 1 and vp[v][1] < -0.02) or (side == -1 and vp[v][1] > 0.02)
+        dist[v] = raw[v] + (opp and 1000 or 10)
+      end
+    end
+    gdist[bi] = dist
+  end
+
+  local target = list or m.faces or {}
+  for _, f in ipairs(target) do
+    local n = f.p and #f.p or 0
+    f.b = {}
+    if smooth then
+      for k = 1, n do
+        local v = vmap[T.pkey(f.p[k])]
+        local best_b, best_d = 1, INF
+        if v then
+          for bi = 1, nb do
+            if gdist[bi][v] < best_d then best_d, best_b = gdist[bi][v], bi end
+          end
+        end
+        f.b[k] = best_b
+      end
+    else
+      local best_b, best_d = 1, INF
+      for bi = 1, nb do
+        local s = 0
+        for k = 1, n do
+          local v = vmap[T.pkey(f.p[k])]
+          s = s + (v and gdist[bi][v] or INF)
+        end
+        if s < best_d then best_d, best_b = s, bi end
+      end
+      for k = 1, n do f.b[k] = best_b end
+    end
+  end
+  m.dirty = true
+  return #target
+end
+
+-- Clean-room procedural clip generator: "walk", "run", "idle", "jump".
+function T.proc_clip(rig, kind)
+  kind = kind or "walk"
+  local nb = rig and rig.bones and #rig.bones or 0
+  local function blank()
+    local p = {}
+    for i = 1, nb do p[i] = { q = { 0, 0, 0, 1 }, t = { 0, 0, 0 } } end
+    return p
+  end
+  local function degq(axis, deg) return Q.axis(axis, math.rad(deg)) end
+  local roles = { legL = {}, legR = {}, shinL = {}, shinR = {}, armL = {}, armR = {}, foreL = {}, foreR = {} }
+  for i, b in ipairs(rig and rig.bones or {}) do
+    local n = (b.name or ""):lower()
+    local side = anim_bone_side(b.name)
+    if not roles.root and (n:match("root") or n:match("hip") or n:match("pelvis") or n:match("body")) then
+      roles.root = i
+    elseif not roles.spine and (n:match("spine") or n:match("chest") or n:match("torso")) then
+      roles.spine = i
+    elseif not roles.head and (n:match("head") or n:match("neck")) then
+      roles.head = i
+    elseif n:match("shin") or n:match("calf") or n:match("knee") then
+      if side >= 0 then roles.shinL[#roles.shinL + 1] = i else roles.shinR[#roles.shinR + 1] = i end
+    elseif n:match("leg") or n:match("thigh") then
+      if side >= 0 then roles.legL[#roles.legL + 1] = i else roles.legR[#roles.legR + 1] = i end
+    elseif n:match("fore") or n:match("elbow") or n:match("hand") then
+      if side >= 0 then roles.foreL[#roles.foreL + 1] = i else roles.foreR[#roles.foreR + 1] = i end
+    elseif n:match("arm") or n:match("shoulder") then
+      if side >= 0 then roles.armL[#roles.armL + 1] = i else roles.armR[#roles.armR + 1] = i end
+    end
+  end
+  if not roles.root and nb >= 1 then roles.root = 1 end
+  local generic = (not roles.spine and not roles.head and #roles.legL == 0 and #roles.armL == 0 and nb >= 2)
+  local function set_list(pose, list, axis, deg)
+    for _, idx in ipairs(list) do pose[idx].q = degq(axis, deg) end
+  end
+
+  local keys, L, loop = {}, 0.8, true
+  if kind == "walk" or kind == "run" then
+    local is_run = (kind == "run")
+    L = is_run and 0.5 or 0.8
+    local swing = is_run and 45 or 28
+    local arm_sw = is_run and 45 or 22
+    local bob = is_run and 0.08 or 0.04
+    local knee = is_run and -35 or -18
+    local lean = is_run and 12 or 2
+    local phases = { 1, 0, -1, 0 }
+    for k = 1, 4 do
+      local ph = phases[k]
+      local p = blank()
+      if roles.root then p[roles.root].t = { 0, ph == 0 and bob or 0, 0 } end
+      if roles.spine then p[roles.spine].q = degq({ 1, 0, 0 }, lean) end
+      set_list(p, roles.legL, { 1, 0, 0 }, swing * ph)
+      set_list(p, roles.legR, { 1, 0, 0 }, -swing * ph)
+      set_list(p, roles.shinL, { 1, 0, 0 }, ph < 0 and knee or 0)
+      set_list(p, roles.shinR, { 1, 0, 0 }, ph > 0 and knee or 0)
+      set_list(p, roles.armL, { 1, 0, 0 }, -arm_sw * ph)
+      set_list(p, roles.armR, { 1, 0, 0 }, arm_sw * ph)
+      if generic then
+        for i = 2, nb do p[i].q = degq({ 1, 0, 0 }, swing * ph * ((i % 2 == 0) and 1 or -1)) end
+      end
+      keys[k] = { t = (k - 1) * (L / 4), pose = p }
+    end
+  elseif kind == "idle" then
+    L = 1.6
+    for k, spec in ipairs({ { 0, 0, -2 }, { 0.8, 0.02, 4 }, { 1.6, 0, -2 } }) do
+      local p = blank()
+      if roles.root then p[roles.root].t = { 0, spec[2], 0 } end
+      if roles.spine then p[roles.spine].q = degq({ 1, 0, 0 }, spec[3]) end
+      if roles.head then p[roles.head].q = degq({ 1, 0, 0 }, -spec[3] * 0.6) end
+      set_list(p, roles.armL, { 0, 0, 1 }, spec[3] * 0.8)
+      set_list(p, roles.armR, { 0, 0, 1 }, -spec[3] * 0.8)
+      if generic then
+        for i = 2, nb do p[i].q = degq({ 0, 0, 1 }, spec[3] * 1.2) end
+      end
+      keys[k] = { t = spec[1], pose = p }
+    end
+  else -- "jump"
+    kind = "jump"
+    L, loop = 0.75, false
+    local specs = {
+      { 0.00, -0.10, 22, -32, -25, 10 },
+      { 0.25,  0.35, -35, -45, 120, -10 },
+      { 0.55, -0.06, 12, -16, 25, 6 },
+      { 0.75,  0.00, 0, 0, 0, 0 },
+    }
+    for k, sp in ipairs(specs) do
+      local p = blank()
+      if roles.root then p[roles.root].t = { 0, sp[2], 0 } end
+      if roles.spine then p[roles.spine].q = degq({ 1, 0, 0 }, sp[6]) end
+      set_list(p, roles.legL, { 1, 0, 0 }, sp[3])
+      set_list(p, roles.legR, { 1, 0, 0 }, sp[3])
+      set_list(p, roles.shinL, { 1, 0, 0 }, sp[4])
+      set_list(p, roles.shinR, { 1, 0, 0 }, sp[4])
+      set_list(p, roles.armL, { 1, 0, 0 }, sp[5])
+      set_list(p, roles.armR, { 1, 0, 0 }, sp[5])
+      if generic then
+        for i = 2, nb do p[i].q = degq({ 1, 0, 0 }, sp[3]) end
+      end
+      keys[k] = { t = sp[1], pose = p }
+    end
+  end
+  return { name = kind, length = L, loop = loop, mode = 1, keys = keys }
+end
+
+-- Serialize bone sockets and clip events to a single trailing Lua comment line (or nil if none).
+function T.format_anim_meta(models)
+  local toks = {}
+  for _, m in ipairs(models or {}) do
+    local r = m.rig
+    if r then
+      for _, b in ipairs(r.bones or {}) do
+        if b.socket then
+          toks[#toks + 1] = "S:" .. anim_enc_tok(m.name) .. ":" .. anim_enc_tok(b.name)
+        end
+      end
+      for _, c in ipairs(r.clips or {}) do
+        if c.events then
+          local fis = {}
+          for fi in pairs(c.events) do fis[#fis + 1] = fi end
+          table.sort(fis)
+          for _, fi in ipairs(fis) do
+            local ev = c.events[fi]
+            if ev and ev ~= "" then
+              toks[#toks + 1] = "E:" .. anim_enc_tok(m.name) .. ":" .. anim_enc_tok(c.name) .. ":" .. tostring(fi) .. ":" .. anim_enc_tok(ev)
+            end
+          end
+        end
+      end
+    end
+  end
+  if #toks == 0 then return nil end
+  return "--@bm_anim_meta v1 " .. table.concat(toks, " ")
+end
+
+-- Parse --@bm_anim_meta line from cartridge Lua source into models' bones/clips.
+function T.parse_anim_meta(lua_src, models)
+  if type(lua_src) ~= "string" then return false end
+  local line = lua_src:match("%-%-@bm_anim_meta v1([^\r\n]*)")
+  if not line then return false end
+  local by_name = {}
+  for _, m in ipairs(models or {}) do by_name[m.name] = m end
+  for tok in line:gmatch("%S+") do
+    local mn, bn = tok:match("^S:([^:]+):([^:]+)$")
+    if mn and bn then
+      local m = by_name[anim_dec_tok(mn)]
+      local r = m and m.rig
+      if r then
+        local target_b = anim_dec_tok(bn)
+        for _, b in ipairs(r.bones or {}) do
+          if b.name == target_b then b.socket = true; break end
+        end
+      end
+    else
+      local mn2, cn, fi, ev = tok:match("^E:([^:]+):([^:]+):(%d+):([^:]+)$")
+      if mn2 and cn and fi and ev then
+        local m = by_name[anim_dec_tok(mn2)]
+        local r = m and m.rig
+        if r then
+          local target_c = anim_dec_tok(cn)
+          for _, c in ipairs(r.clips or {}) do
+            if c.name == target_c then
+              c.events = c.events or {}
+              c.events[tonumber(fi)] = anim_dec_tok(ev)
+              break
+            end
+          end
+        end
+      end
+    end
+  end
+  return true
+end
+
+----------------------------------------------------------------- Wave 2: Parametric pipe evaluator (clean-room)
+
+local function pipe_merge(dst, src)
+  local base = #dst.v
+  for i = 1, #src.v do
+    local p = src.v[i]
+    dst.v[base + i] = { p[1], p[2], p[3] }
+  end
+  for _, f in ipairs(src.f) do
+    dst.f[#dst.f + 1] = { f[1] + base, f[2] + base, f[3] + base, f[4], f[5] and { table.unpack(f[5]) } or nil }
+  end
+end
+
+local function pipe_parse_hex(s)
+  if not s then return nil end
+  local h = s:gsub("^#", ""):gsub("^0[xX]", "")
+  if h:match("^%x%x%x%x%x%x$") then return tonumber(h, 16) end
+  return nil
+end
+
+-- Evaluate a text pipe script: clauses separated by ';' or '\n', stages separated by '|'.
+-- Returns {v, f} or nil, err.
+function G.eval_pipe(script)
+  if type(script) ~= "string" then return nil, "script must be text" end
+  local out = { v = {}, f = {} }
+  local any = false
+  for raw_clause in script:gmatch("[^;\r\n]+") do
+    local clause = raw_clause:gsub("^%s+", ""):gsub("%s+$", "")
+    if clause ~= "" and clause:sub(1, 1) ~= "#" then
+      any = true
+      local stages = {}
+      for st in clause:gmatch("[^|]+") do
+        local s = st:gsub("^%s+", ""):gsub("%s+$", "")
+        if s ~= "" then stages[#stages + 1] = s end
+      end
+      if #stages == 0 then return nil, "empty clause" end
+      local function toks_of(s)
+        local t = {}
+        for w in s:gmatch("%S+") do t[#t + 1] = w end
+        return t
+      end
+      local cur = { v = {}, f = {} }
+      local gt = toks_of(stages[1])
+      local gen = (gt[1] or ""):lower()
+      local def_col = 0xA0A8B8
+      local function add_scaled(shape, sx, sy, sz, cy)
+        G.primitive(cur, shape, { 0, 0, 0 }, 1, def_col)
+        for _, p in ipairs(cur.v) do
+          p[1], p[2], p[3] = p[1] * sx, p[2] * sy + cy, p[3] * sz
+        end
+      end
+      if gen == "box" then
+        local w = tonumber(gt[2]) or 1
+        local h = tonumber(gt[3]) or w
+        local d = tonumber(gt[4]) or w
+        add_scaled("cube", w, h, d, h * 0.5)
+      elseif gen == "cyl" or gen == "cylinder" then
+        local r = tonumber(gt[2]) or 0.5
+        local h = tonumber(gt[3]) or 1
+        add_scaled("cylinder", r * 2, h, r * 2, h * 0.5)
+      elseif gen == "cone" then
+        local r = tonumber(gt[2]) or 0.5
+        local h = tonumber(gt[3]) or 1
+        add_scaled("cone", r * 2, h, r * 2, h * 0.5)
+      elseif gen == "sphere" then
+        local r = tonumber(gt[2]) or 0.5
+        add_scaled("sphere", r * 2, r * 2, r * 2, r)
+      elseif gen == "torus" then
+        local R = tonumber(gt[2]) or 0.6
+        local r = tonumber(gt[3]) or 0.2
+        local segs, rings = 12, 6
+        for s = 0, segs - 1 do
+          local a = s / segs * 2 * pi
+          local ca, sa = cos(a), sin(a)
+          for j = 0, rings - 1 do
+            local b = j / rings * 2 * pi
+            local rr = R + r * cos(b)
+            cur.v[#cur.v + 1] = { rr * ca, r + r * sin(b), rr * sa }
+          end
+        end
+        for s = 0, segs - 1 do
+          local sn = (s + 1) % segs
+          local ac = (s + 0.5) / segs * 2 * pi
+          local hint = { R * cos(ac), r, R * sin(ac) }
+          local function add_t(a, b, c)
+            local n = G.normal_of(cur, { a, b, c })
+            local mx = (cur.v[a][1] + cur.v[b][1] + cur.v[c][1]) / 3 - hint[1]
+            local my = (cur.v[a][2] + cur.v[b][2] + cur.v[c][2]) / 3 - hint[2]
+            local mz = (cur.v[a][3] + cur.v[b][3] + cur.v[c][3]) / 3 - hint[3]
+            if n[1] * mx + n[2] * my + n[3] * mz < 0 then b, c = c, b end
+            cur.f[#cur.f + 1] = { a, b, c, def_col }
+          end
+          for j = 0, rings - 1 do
+            local jn = (j + 1) % rings
+            local i00, i10 = s * rings + j + 1, sn * rings + j + 1
+            local i11, i01 = sn * rings + jn + 1, s * rings + jn + 1
+            add_t(i00, i10, i11)
+            add_t(i00, i11, i01)
+          end
+        end
+      elseif gen == "revolve" or gen == "lathe" then
+        local pts, segs = {}, 12
+        local nums = {}
+        for i = 2, #gt do
+          local sv = gt[i]:match("^segs=(%d+)$")
+          if sv then segs = tonumber(sv)
+          else
+            local nv = tonumber(gt[i])
+            if not nv then return nil, "revolve: bad number '" .. gt[i] .. "'" end
+            nums[#nums + 1] = nv
+          end
+        end
+        if #nums < 4 or #nums % 2 ~= 0 then return nil, "revolve needs pairs r0 y0 r1 y1 ..." end
+        for i = 1, #nums, 2 do pts[#pts + 1] = { nums[i], nums[i + 1] } end
+        G.revolve(cur, pts, segs, def_col)
+      else
+        return nil, "unknown generator '" .. gen .. "'"
+      end
+
+      -- Apply pipe modifiers
+      local merged_on = false
+      for si = 2, #stages do
+        local mt = toks_of(stages[si])
+        local op = (mt[1] or ""):lower()
+        if op == "move" or op == "translate" then
+          local dx, dy, dz = tonumber(mt[2]) or 0, tonumber(mt[3]) or 0, tonumber(mt[4]) or 0
+          for _, p in ipairs(cur.v) do p[1], p[2], p[3] = p[1] + dx, p[2] + dy, p[3] + dz end
+        elseif op == "rot" or op == "rotate" then
+          local rx, ry, rz = math.rad(tonumber(mt[2]) or 0), math.rad(tonumber(mt[3]) or 0), math.rad(tonumber(mt[4]) or 0)
+          local cx, sx, cy, sy, cz, sz = cos(rx), sin(rx), cos(ry), sin(ry), cos(rz), sin(rz)
+          for _, p in ipairs(cur.v) do
+            local x, y, z = p[1], p[2], p[3]
+            y, z = y * cx - z * sx, y * sx + z * cx
+            x, z = x * cy + z * sy, -x * sy + z * cy
+            x, y = x * cz - y * sz, x * sz + y * cz
+            p[1], p[2], p[3] = x, y, z
+          end
+        elseif op == "scale" then
+          local sx = tonumber(mt[2]) or 1
+          local sy = tonumber(mt[3]) or sx
+          local sz = tonumber(mt[4]) or sx
+          for _, p in ipairs(cur.v) do p[1], p[2], p[3] = p[1] * sx, p[2] * sy, p[3] * sz end
+          if sx * sy * sz < 0 then
+            for _, f in ipairs(cur.f) do G.flip(f) end
+          end
+        elseif op == "color" or op == "colour" then
+          local c = pipe_parse_hex(mt[2])
+          if not c then return nil, "color expects RRGGBB" end
+          for _, f in ipairs(cur.f) do f[4] = c end
+        elseif op == "mirror" then
+          local ax_s = (mt[2] or "x"):lower()
+          local ax = ax_s == "y" and 2 or ax_s == "z" and 3 or 1
+          local base_v, base_f = #cur.v, #cur.f
+          local map = {}
+          for i = 1, base_v do
+            local p = cur.v[i]
+            local mp = { p[1], p[2], p[3] }
+            mp[ax] = -mp[ax]
+            cur.v[#cur.v + 1] = mp
+            map[i] = #cur.v
+          end
+          for i = 1, base_f do
+            local f = cur.f[i]
+            cur.f[#cur.f + 1] = { map[f[1]], map[f[3]], map[f[2]], f[4] }
+          end
+        elseif op == "array" then
+          local count = tonumber(mt[2]) or 2
+          local dx, dy, dz = tonumber(mt[3]) or 1, tonumber(mt[4]) or 0, tonumber(mt[5]) or 0
+          G.array_linear(cur, nil, count, dx, dy, dz)
+        elseif op == "radial" then
+          local count = tonumber(mt[2]) or 4
+          local ax = 2
+          local ci = 3
+          if mt[3] == "x" or mt[3] == "y" or mt[3] == "z" then
+            ax = mt[3] == "x" and 1 or mt[3] == "z" and 3 or 2
+            ci = 4
+          elseif tonumber(mt[3]) and mt[4] and mt[5] then
+            -- "radial 4 0 0 0" -> axis y, centre (0,0,0)
+            ax, ci = 2, 3
+          end
+          local cen = { tonumber(mt[ci]) or 0, tonumber(mt[ci + 1]) or 0, tonumber(mt[ci + 2]) or 0 }
+          G.array_radial(cur, nil, count, ax, cen)
+        elseif op == "bevel" then
+          local w = tonumber(mt[2]) or 0.1
+          local ef = G.edge_faces(cur)
+          local keys, cos30 = {}, cos(math.rad(30))
+          for ek, fl in pairs(ef) do
+            if #fl == 2 then
+              local n1 = G.unit(G.normal_of(cur, cur.f[fl[1]]))
+              local n2 = G.unit(G.normal_of(cur, cur.f[fl[2]]))
+              if n1[1] * n2[1] + n1[2] * n2[2] + n1[3] * n2[3] < cos30 then
+                keys[#keys + 1] = ek
+              end
+            end
+          end
+          if #keys > 0 then
+            local ok, err = G.bevel(cur, keys, w)
+            if not ok then return nil, "bevel: " .. tostring(err) end
+          end
+        elseif op == "inset" then
+          local amt = clamp(tonumber(mt[2]) or 0.2, 0.05, 0.85)
+          local depth = tonumber(mt[3]) or 0
+          local all_f = {}
+          for fi = 1, #cur.f do all_f[fi] = fi end
+          G.inset(cur, all_f, amt, depth)
+        elseif op == "extrude" then
+          local dist = tonumber(mt[2]) or 0.3
+          local top_f = {}
+          for fi, f in ipairs(cur.f) do
+            local n = G.unit(G.normal_of(cur, f))
+            if n[2] > 0.5 then top_f[#top_f + 1] = fi end
+          end
+          if #top_f == 0 then
+            for fi = 1, #cur.f do top_f[fi] = fi end
+          end
+          G.extrude_faces(cur, top_f, dist)
+        elseif op == "shell" then
+          G.shell(cur, tonumber(mt[2]) or 0.15)
+        elseif op == "ground" then
+          G.ground(cur, nil, tonumber(mt[2]) or 0)
+        elseif op == "on" then
+          merged_on = true
+        else
+          return nil, "unknown modifier '" .. op .. "'"
+        end
+      end
+
+      if merged_on and #out.v > 0 then
+        local base = #out.v
+        pipe_merge(out, cur)
+        local vs = {}
+        for i = base + 1, #out.v do vs[#vs + 1] = i end
+        G.place_on(out, vs)
+      else
+        pipe_merge(out, cur)
+      end
+    end
+  end
+  if not any or #out.f == 0 then return nil, "empty pipe script" end
+  return out
 end
 
 return T
