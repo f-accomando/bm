@@ -323,6 +323,8 @@ The **sprites** page of bm Animator draws a model's animation with the console's
 | colours | all, 32, 16 or 8 |
 | fill | 50 % to 160 % of the frame |
 | hitboxes | from bones, or none |
+| naming | `one zone` (`model_animation`) or `per dir (_s _e...)` (`_s`, `_n`, `_e`, `_w`, `_se`, `_ne`, `_nw`, `_sw`) |
+| layer | `all`, or `<bone> tree` (framed to the whole model) |
 
 ![The sprites page (F4)](shots/editor-animator-sprites.png)
 
@@ -342,17 +344,12 @@ The baked frames are ordinary sprites in the sheet. Open the project in bm Pixel
 - `zspr` draws the first direction. For the others use `sspr()` with the numbers on the line at the bottom of F4.
 - The light off and 16 or 8 colours give a hand-drawn look.
 
-## What F4 does not do yet
+## Sockets, events, directions and layers
 
-::: warn
-**[IN DEVELOPMENT]** Zones with a direction suffix. F4 makes one zone per animation, directions in rows; the design wants names like `hunter_walk_s`, `hunter_walk_se` and a ground anchor at the foot. Planned: beta rev 1.
-
-**[IN DEVELOPMENT]** Socket points. The 2D position of a hand or a muzzle is not exported with the sprites (in 3D use `bone3d()`). Planned: beta rev 1.
-
-**[IN DEVELOPMENT]** Layers. A bake is one block: no separate armour and weapon layers like *Titan Clash* (the design calls it a modular bake). Planned: beta rev 1.
-
-**[IN DEVELOPMENT]** Event markers on the timeline (a hit frame, a sound): the game counts the frames itself. Planned: beta rev 1.
-:::
+- **Direction-suffixed zones.** Set `naming` to `per dir` to register one zone per direction (`_s`, `_se`, `_e`, `_ne`, `_n`, `_nw`, `_w`, `_sw`) instead of one zone with stacked rows.
+- **Sockets.** Mark a bone as a socket with **Shift+S** in F2; F4 exports a box of numeric `kind` `3` around its tail in every frame (`zboxes()`).
+- **Modular bone layers.** Set `layer` to `<bone> tree` to bake only that bone and its children, framed to the full model so armour and weapon layers line up.
+- **Timeline events.** Cycle event markers (`HIT`, `SFX`, `SPAWN`, `CANCEL`) on the current frame with **Shift+E** in F3; F4 exports event boxes of numeric `kind` `4` to `7`.
 
 ## Try it, step by step
 
@@ -456,14 +453,14 @@ bm Studio builds models out of blocks and tiles, on the console.
 
 - Tools: **1** block (a cube), **2** tile (one side of a cell: floors, walls, doors), **3** select (move, turn, flip, mirror, copy faces), **4** vertex (move corners: roofs, ramps, free shapes), **5** paint (pixels of a face's tile).
 - The textures are pieces of the project's sprite sheet. There is no colour at the corners: a face is either a tile or one flat colour.
-- **F2** is the models page: new, rename (up to 16 letters), duplicate, delete, reduce triangles (`-`), model from a picture (`m`).
+- **F2** is the models page: new, rename (up to 16 letters), duplicate, delete, reduce triangles (`-`), collision hull (`h`), LOD baking (`Shift+L`), parametric pipe (`p`), model from a picture (`m`).
 - The console draws about 1200 triangles in a scene at 60 fps; bm Studio warns above that with `heavy for 60 fps`. **-** reduces a model, keeping the borders, the colour lines and the texture seams; the skeleton follows.
-- A model has at most 4096 vertices and 16384 triangles when saved from bm Studio.
+- A model has at most 65535 vertices and 65535 triangles when saved from bm Studio.
 
 ## bm Animator: the skeleton and the animations
 
-- **F2 rig**: **n** makes the skeleton (the bone `root`) and adds bones; **m** mirrors a bone and its children, with names ending in `.L` and `.R`; **k** gives each face to its nearest bone (rigid, good for robots), **K** each corner (smooth); **v** chooses faces by hand. At most 64 bones.
-- **F3 animate**: keyframes on a 12 frames per second timeline; every turn of a bone is a keyframe; **i** chooses linear, smooth or step; **m** mirrors a pose, so a walk needs two poses and a loop. At most 255 animations a model.
+- **F2 rig**: **n** makes the skeleton (the bone `root`) and adds bones; **m** mirrors a bone and its children, with names ending in `.L` and `.R`; **k** gives each face to its nearest bone (rigid, good for robots), **K** each corner (smooth); **Shift+B** and **Shift+G** run geodesic midline-aware skinning; **Shift+S** marks a bone as a socket; **v** chooses faces by hand. At most 64 bones.
+- **F3 animate**: keyframes on a 12 frames per second timeline; every turn of a bone is a keyframe; **i** chooses linear, smooth, step, ease-in or ease-out; **Shift+P** adds a procedural clip (`walk`, `run`, `idle`, `jump`); **Shift+E** cycles timeline event markers (`HIT`, `SFX`, `SPAWN`, `CANCEL`); **m** mirrors a pose, so a walk needs two poses and a loop. At most 255 animations a model.
 - **F1 play**: check the animation, blend it with the next one (`b`), show the skeleton (`k`).
 - Skinning is rigid: each corner follows one bone, no mixed weights.
 
@@ -474,8 +471,8 @@ The names have a use: `.L` and `.R` for the two sides; `sword`, `fist` and the l
 ## Models outside the console
 
 - **bm-forge** (`.claude/skills/bm-forge`): builds MESH models from box JSON or untextured `.glb`, skeletons and clips from JSON, and exports `.bm`. A person or character is one continuous skin with shared vertices at the joints, rigged, never loose boxes. The template `examples/charkit/` has two presets.
-- A local `.glb` from the SD card does not open in the editors yet; importing it in the suite is planned (APP-9). Today the console gets a `.glb` only from the picture-to-3D service (`picture3d`), and bm Studio then takes it as a model. On the PC, `python3 core/scripts/bmres.py convert IN.glb OUT.bmm` converts a `.glb` to a `.bmm`; `core/tools/meshy2mesh.py`, `core/tools/local2mesh.py` and `core/tools/cutout2mesh.py` make models from other sources. For a game of the repository, the build reads `assets/models.bm` or `assets/models.glb` (`models.bm` first) and puts the models in the `.bm`. `bm/village/assets` holds `models.bm`, not a `.glb`.
-- **[IN DEVELOPMENT]** Saving and opening `.bmm` model files from the console's bm Studio. Today the program saves only the project; on the PC `core/scripts/bmres.py extract GAME.bm --model villager -o VILLAGER.bmm` makes one.
+- All three 3D editors open, import (`Ctrl+I` from `/bmm` and `/glb`) and export (`Ctrl+E` to `/bmm`) model files directly on the console. On the PC, `core/tools/sculta_import.py` converts `.obj`/`.mtl`, `.stl`, `.ply`, `.glb` and `.pipe` files to `.bmm` (clean-room Python, with optional external `sculta` CLI support). `python3 core/scripts/bmres.py convert IN.glb OUT.bmm` converts a `.glb` to a `.bmm`, and `core/tools/meshy2mesh.py`, `core/tools/local2mesh.py` and `core/tools/cutout2mesh.py` make models from other sources. For a game of the repository, the build reads `assets/models.bm` or `assets/models.glb` (`models.bm` first) and puts the models in the `.bm`. `bm/village/assets` holds `models.bm`, not a `.glb`.
+- On the PC, `core/scripts/bmres.py extract GAME.bm --model villager -o VILLAGER.bmm` extracts one model from a `.bm` into a `.bmm`.
 
 ## Caveats
 

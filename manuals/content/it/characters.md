@@ -323,6 +323,8 @@ La pagina **sprites** di bm Animator disegna l'animazione di un modello con il m
 | colours | tutti, 32, 16 o 8 |
 | fill | dal 50 % al 160 % del fotogramma |
 | hitboxes | dalle ossa, o nessuna |
+| naming | `one zone` (`model_animation`) o `per dir (_s _e...)` (`_s`, `_n`, `_e`, `_w`, `_se`, `_ne`, `_nw`, `_sw`) |
+| layer | `all`, o `<bone> tree` (inquadrato sul modello intero) |
 
 ![La pagina sprites (F4)](shots/editor-animator-sprites.png)
 
@@ -342,17 +344,12 @@ I fotogrammi generati sono sprite normali nello sheet. Apri il progetto in bm Pi
 - `zspr` disegna la prima direzione. Per le altre usa `sspr()` con i numeri della riga in fondo a F4.
 - Luce spenta e 16 o 8 colori danno un aspetto disegnato a mano.
 
-## Cosa F4 non fa ancora
+## Socket, eventi, direzioni e strati
 
-::: warn
-**[IN SVILUPPO]** Zone con un suffisso di direzione. F4 crea una zona per animazione, con le direzioni in righe; il progetto vuole nomi come `hunter_walk_s`, `hunter_walk_se` e un'àncora a terra sul piede. Previsto: beta rev 1.
-
-**[IN SVILUPPO]** Punti di aggancio (socket). La posizione 2D di una mano o di una volata non è esportata con gli sprite (in 3D usa `bone3d()`). Previsto: beta rev 1.
-
-**[IN SVILUPPO]** Strati. Un bake è un blocco unico: niente strati separati per armatura e arma come in *Titan Clash* (il progetto lo chiama bake modulare). Previsto: beta rev 1.
-
-**[IN SVILUPPO]** Marcatori di evento sulla timeline (un fotogramma di colpo, un suono): il gioco conta da sé i fotogrammi. Previsto: beta rev 1.
-:::
+- **Zone con suffisso di direzione.** Imposta `naming` su `per dir` per registrare una zona per direzione (`_s`, `_se`, `_e`, `_ne`, `_n`, `_nw`, `_w`, `_sw`) invece di una zona unica a righe.
+- **Socket.** Segna un osso come socket con **Shift+S** in F2; F4 esporta un box di tipo numerico `kind` `3` attorno alla coda in ogni fotogramma (`zboxes()`).
+- **Strati modulari per osso.** Imposta `layer` su `<bone> tree` per generare solo quell'osso e i suoi figli, inquadrati sul modello intero così armature e armi coincidono.
+- **Marcatori evento sulla timeline.** Scorri gli eventi (`HIT`, `SFX`, `SPAWN`, `CANCEL`) sul fotogramma corrente con **Shift+E** in F3; F4 esporta box evento di tipo numerico `kind` da `4` a `7`.
 
 ## Provalo, passo per passo
 
@@ -456,14 +453,14 @@ bm Studio costruisce modelli con blocchi e tile, sulla console.
 
 - Strumenti: **1** blocco (un cubo), **2** tile (un lato di una cella: pavimenti, muri, porte), **3** seleziona (sposta, ruota, capovolgi, specchia, copia facce), **4** vertice (sposta gli angoli: tetti, rampe, forme libere), **5** dipingi (pixel della tile di una faccia).
 - Le texture sono pezzi dello sprite sheet del progetto. Non c'è colore agli angoli: una faccia è o una tile o un colore piatto.
-- **F2** è la pagina dei modelli: nuovo, rinomina (fino a 16 lettere), duplica, elimina, riduci i triangoli (`-`), modello da un'immagine (`m`).
+- **F2** è la pagina dei modelli: nuovo, rinomina (fino a 16 lettere), duplica, elimina, riduci i triangoli (`-`), guscio di collisione (`h`), generazione LOD (`Shift+L`), pipeline parametrica (`p`), modello da un'immagine (`m`).
 - La console disegna circa 1200 triangoli a scena a 60 fps; bm Studio avvisa oltre quel numero con `heavy for 60 fps`. **-** riduce un modello, mantenendo i bordi, le linee di colore e le giunzioni delle texture; lo scheletro segue.
-- Un modello ha al massimo 4096 vertici e 16384 triangoli quando è salvato da bm Studio.
+- Un modello ha al massimo 65535 vertici e 65535 triangoli quando è salvato da bm Studio.
 
 ## bm Animator: lo scheletro e le animazioni
 
-- **F2 rig**: **n** crea lo scheletro (l'osso `root`) e aggiunge ossa; **m** specchia un osso e i suoi figli, con nomi che finiscono in `.L` e `.R`; **k** dà ogni faccia all'osso più vicino (rigido, adatto ai robot), **K** ogni angolo (morbido); **v** sceglie le facce a mano. Al massimo 64 ossa.
-- **F3 animate**: keyframe su una timeline a 12 fotogrammi al secondo; ogni rotazione di un osso è un keyframe; **i** sceglie lineare, morbida o a gradino; **m** specchia una posa, quindi una camminata richiede due pose e un ciclo. Al massimo 255 animazioni per modello.
+- **F2 rig**: **n** crea lo scheletro (l'osso `root`) e aggiunge ossa; **m** specchia un osso e i suoi figli, con nomi che finiscono in `.L` e `.R`; **k** dà ogni faccia all'osso più vicino (rigido, adatto ai robot), **K** ogni angolo (morbido); **Shift+B** e **Shift+G** eseguono lo skinning geodetico attento alla linea mediana; **Shift+S** segna un osso come socket; **v** sceglie le facce a mano. Al massimo 64 ossa.
+- **F3 animate**: keyframe su una timeline a 12 fotogrammi al secondo; ogni rotazione di un osso è un keyframe; **i** sceglie lineare, morbida, a gradino, entrata lenta o uscita lenta; **Shift+P** aggiunge una clip procedurale (`walk`, `run`, `idle`, `jump`); **Shift+E** scorre i marcatori evento sulla timeline (`HIT`, `SFX`, `SPAWN`, `CANCEL`); **m** specchia una posa, quindi una camminata richiede due pose e un ciclo. Al massimo 255 animazioni per modello.
 - **F1 play**: controlla l'animazione, fondila con la successiva (`b`), mostra lo scheletro (`k`).
 - Lo skinning è rigido: ogni angolo segue un osso, senza pesi misti.
 
@@ -474,8 +471,8 @@ I nomi hanno un uso: `.L` e `.R` per i due lati; `sword`, `fist` e simili per le
 ## Modelli fuori dalla console
 
 - **bm-forge** (`.claude/skills/bm-forge`): costruisce modelli MESH da JSON di box o da `.glb` senza texture, scheletri e clip da JSON, ed esporta `.bm`. Una persona o un personaggio è una pelle continua con vertici condivisi alle giunture, con scheletro, mai box separate. Il modello `examples/charkit/` ha due preset.
-- Un `.glb` locale della scheda SD non si apre ancora negli editor; l'importazione nella suite è prevista (APP-9). Oggi la console riceve un `.glb` solo dal servizio da immagine a 3D (`picture3d`), e bm Studio lo prende poi come modello. Sul PC, `python3 core/scripts/bmres.py convert IN.glb OUT.bmm` converte un `.glb` in un `.bmm`; `core/tools/meshy2mesh.py`, `core/tools/local2mesh.py` e `core/tools/cutout2mesh.py` fanno modelli da altre fonti. Per un gioco del repository, la build legge `assets/models.bm` oppure `assets/models.glb` (prima `models.bm`) e mette i modelli nel `.bm`. `bm/village/assets` contiene `models.bm`, non un `.glb`.
-- **[IN SVILUPPO]** Salvare e aprire i file di modello `.bmm` dal bm Studio della console. Oggi il programma salva solo il progetto; sul PC `core/scripts/bmres.py extract GAME.bm --model villager -o VILLAGER.bmm` ne crea uno.
+- Tutti e tre gli editor 3D aprono, importano (`Ctrl+I` da `/bmm` e `/glb`) ed esportano (`Ctrl+E` in `/bmm`) file modello direttamente sulla console. Sul PC, `core/tools/sculta_import.py` converte file `.obj`/`.mtl`, `.stl`, `.ply`, `.glb` e `.pipe` in `.bmm` (Python clean-room, con supporto opzionale alla CLI esterna `sculta`). `python3 core/scripts/bmres.py convert IN.glb OUT.bmm` converte un `.glb` in un `.bmm`, e `core/tools/meshy2mesh.py`, `core/tools/local2mesh.py` e `core/tools/cutout2mesh.py` fanno modelli da altre fonti. Per un gioco del repository, la build legge `assets/models.bm` oppure `assets/models.glb` (prima `models.bm`) e mette i modelli nel `.bm`. `bm/village/assets` contiene `models.bm`, non un `.glb`.
+- Sul PC, `core/scripts/bmres.py extract GAME.bm --model villager -o VILLAGER.bmm` estrae un singolo modello da un `.bm` in un `.bmm`.
 
 ## Attenzione
 

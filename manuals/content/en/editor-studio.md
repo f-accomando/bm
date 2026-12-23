@@ -92,8 +92,11 @@ bm Studio has two pages, chosen with the F keys (or **Y + left/right** on the ga
 | `b` | - | Show the faces seen from behind, darker |
 | `g` | - | Show or hide the grid (block and tile tools) |
 | `F12` or `?` held | - | Show the keys of the page |
+| `Ctrl+K` or `/` | - | Open the searchable command palette: type to filter any tool or action, Enter to run it |
+| `Shift+T` | - | Show or hide the 4x2 quick UV tile dock in the panel (click a tile to pick it) |
+| `Shift+U` | - | Show or hide the UV checker overlay on textured faces (cross and top-edge tick) |
 
-With a mouse: in the view, the right button dragged turns and tilts, the middle button dragged moves, the wheel zooms. The pointer is the cursor: the left button does what space does.
+With a mouse: in the view, the right button dragged turns and tilts, the middle button dragged moves, the wheel zooms. Clicking an axis tip of the corner axis gizmo snaps the view along that axis. The pointer is the cursor: the left button does what space does.
 
 ## Good to know
 
@@ -162,7 +165,7 @@ Press **Tab** (on the gamepad **Y**) to open the sheet.
 | `Tab` | Close without changing |
 
 - A selection of several tiles is placed in one go: a door two tiles high is one put.
-- Outside the sheet, **r** turns the brush by a quarter turn with tools 1-2 only (with tool 3, select, **r** turns the chosen faces), and **h** mirrors the brush with any tool. **x** picks the tile or colour from the face under the cursor.
+- Outside the sheet, **r** turns the brush by a quarter turn with tools 1-2 only (with tool 3, select, **r** turns the chosen faces), and **h** mirrors the brush with any tool. **x** picks the tile or colour from the face under the cursor with tools 1, 2, 4 and 5 (with tool 3, select, **x** extrudes the chosen faces).
 - With a colour as brush, the faces get a flat colour and no texture.
 
 ![The tile picker: the sheet, the selection and the tile large](shots/editor-studio-tiles.png)
@@ -179,6 +182,8 @@ The arrows bring the pointer to the nearest face in that direction on screen.
 | `a` | All faces, or none if some are chosen |
 | `c` | All the faces joined to the chosen ones: a whole object |
 | `g` | Move (see below) |
+| `x` | Extrude the chosen faces outward by 0.5 units |
+| `Shift+E` | Bevel the sharp edges (over 30 degrees) of the chosen faces by a typed width |
 | `r` / `t` / `m` | Turn / flip / mirror |
 | `n` | Show the other side of the face |
 | `Enter` | Put the brush's tile on the faces |
@@ -245,6 +250,9 @@ Press **F2**. The list on the left holds the models of the file. Over the view, 
 | `m` | Make a model from a picture |
 | `c` | Map class of the model: not said, solid, floor or decor (the flags of the model, for a map kit) |
 | `i` | Texture margin: 0, 0.125, 0.25, 0.5 pixels |
+| `h` | Make a solid collision hull model (`_col`): box, cylinder, capsule or convex hull |
+| `Shift+L` | Bake two lower-detail LOD models (`_l1` at 50% triangles, `_l2` at 25%) |
+| `p` | Make a model from a typed parametric pipeline (for example `box 1 1 1 \| bevel 0.1 \| ground`) |
 
 ![The models page: the list, the counts and the model turning](shots/editor-studio-models.png)
 

@@ -96,6 +96,7 @@ Altri tasti. F3 funziona solo nelle pagine list ed edit, e `[` e `]` sono ignora
 | Tasto | Cosa fa |
 |---|---|
 | F3 | i comandi della pagina, come menu |
+| `Ctrl+K` o `/` | apre la palette comandi con ricerca: scrivi una parola per filtrare tutti i comandi, Invio per eseguire |
 | `[` e `]` | la mesh precedente e la successiva |
 | F12 tenuto, oppure `?` | mostra i tasti della pagina. La barra in fondo termina con il chip F12 keys: fai clic per avere lo stesso elenco |
 | Ctrl+S | salva |
@@ -154,7 +155,7 @@ La pagina edit disegna il modello con i suoi spigoli, un puntatore e una riga in
 | X (Maiusc+X) | specchio dal vivo acceso o spento |
 | B (Maiusc+B) | dai i vertici scelti a un osso dello scheletro |
 | v | vista ossa: i punti dei vertici prendono il colore del loro osso |
-| N (Maiusc+N) | parti: le ossa come albero; scegli una parte, mostrala da sola, nascondila |
+| N (Maiusc+N) | parti: su un modello con scheletro, le ossa come albero; senza scheletro, una barra laterale con i pezzi separati del modello |
 | h | mostra o nascondi il fantasma (il modello di riferimento) |
 | H (Maiusc+H) | carica un fantasma da `/bmm` o `/glb`, o toglilo |
 | [ e ] | il fantasma più piccolo o più grande (5 per cento a ogni pressione) |
@@ -168,6 +169,10 @@ La pagina edit disegna il modello con i suoi spigoli, un puntatore e una riga in
 | O (Maiusc+O) | perno di rotazione e scala: centro, origine, base (anche dentro r e t) |
 | V (Maiusc+V) | leviga: rilassa i vertici scelti verso i vicini |
 | R (Maiusc+R) | immagini di riferimento: una frontale e una laterale da `/pics` |
+| W (Maiusc+W) | selezione semantica: spigoli vivi, bordo, corona, verticali, orizzontali, anello, alto, lati, complanari o colore |
+| I (Maiusc+I) | inset delle facce scelte di uno spessore digitato (specchio dal vivo: entrambi i lati) |
+| D (Maiusc+D) | vista diagnostica: spenta, lint (spigoli aperti e non-manifold, badge `WT:OK`), scala (dimensioni), sezione (`z = 0`) |
+| Q (Maiusc+Q) | vista quadrupla: `TOP`, `3D`, `FRONT` e `SIDE` insieme |
 | Ctrl+R | taglio ad anello attraverso lo spigolo scelto |
 | Maiusc+J | coltello: taglia un triangolo tra i punti di mezzo di due spigoli scelti |
 | Maiusc+E | smusso: ogni spigolo scelto diventa una striscia stretta (scrivi la larghezza) |
@@ -232,6 +237,7 @@ Premi **g** per spostare, **r** per ruotare, **t** per scalare la scelta (si muo
 - Scrivi **0**-**9** per dare il valore esatto (vedi *Scrivere un valore*). **Maiusc+P** accende lo spostamento morbido (vedi *Spostamento morbido*).
 - **Enter** conferma. **Esc** annulla e rimette tutto a posto.
 - Con il mouse, trascina il tasto sinistro per cambiare il valore e fai clic per metterlo. Con il gamepad, A conferma, B annulla e un tocco di X cambia asse.
+- **Gizmo di trasformazione 3D.** Quando c'è una scelta, sul perno appaiono le maniglie X, Y e Z; trascina una maniglia con il mouse per spostare, ruotare o scalare lungo quel solo asse.
 
 ### Il perno (Maiusc+O)
 
@@ -249,6 +255,8 @@ Usa *base* per scalare una figura e tenerne i piedi a terra. Usa *origin* per gi
 
 - **Maiusc+V** leviga. Un passaggio sposta ogni vertice scelto a metà strada verso la media dei vertici che condividono uno spigolo con lui. Un vertice su un bordo aperto (uno spigolo con una sola faccia), un vertice nascosto e un vertice senza spigoli restano dove sono. Con lo specchio dal vivo acceso, il vertice speculare riceve l'immagine speculare del risultato. Se niente può muoversi, un messaggio lo dice. Un passaggio è un passo di annullamento. Premi di nuovo **Maiusc+V** per levigare di più.
 - **x** estrude le facce scelte; poi si muovono lungo la normale.
+- **Maiusc+W** apre la selezione semantica (spigoli vivi, bordo, corona, verticali, orizzontali, anello, alto, lati, complanari o colore). **Maiusc+I** esegue l'inset delle facce scelte di uno spessore digitato.
+- Da **Ctrl+K** (o **F3**), puoi eseguire **shell** (ispessisci), **cone**, **torus**, **revolve** (tornio), **array lineare**, **array radiale**, **ground** (porta la base a `y = 0`), **place on**, **pipeline parametrica** (`box 1 1 1 | bevel 0.1 | ground`), e **Mesh Doctor** (controlla gli invarianti della mesh e ripara facce degeneri, vertici duplicati e normali invertite).
 - **j** crea una faccia su 3 o 4 vertici scelti, nell'ordine in cui li hai scelti, rivolta verso la camera. Funziona solo nella modalità vertici.
 - **k** fonde i vertici scelti nel loro punto medio; **K** salda i vertici che stanno nello stesso punto (con il flag 4 di `draw3d` le facce intorno sembrano lisce).
 - **Del** cancella: nella modalità vertici i vertici e le facce che li usano, nella modalità facce le facce.
@@ -260,7 +268,7 @@ Usa *base* per scalare una figura e tenerne i piedi a terra. Usa *origin* per gi
 
 ## Specchio dal vivo
 
-**Maiusc+X** accende e spegne lo specchio dal vivo. Quando è acceso, la pagina mostra **MIRROR X**. Sposta, ruota, scala, dipingi, cancella, aggiungi una parte e il taglio ad anello agiscono allora sui vertici o sulle facce scelti e sui loro corrispondenti dall'altra parte del piano X = 0. L'editor trova il corrispondente dalla posizione: il vertice in (-x, y, z), entro 0,001. Un vertice sul piano è il corrispondente di se stesso. Un vertice senza corrispondente cambia da solo. Se scegli entrambi i lati, guida il vertice con il numero più basso e l'altro lo segue. Due strumenti che cambiano la topologia lavorano su entrambi i lati. Maiusc+A aggiunge la parte e la sua immagine speculare: la seconda parte è l'esatta copia speculare, con le facce sempre rivolte all'esterno, e prende l'osso speculare. Se il centro della parte è sul piano (x entro 0,001 da 0), la parte si aggiunge una volta sola. Ctrl+R taglia l'anello dello spigolo scelto e l'anello del suo spigolo corrispondente. Se lo spigolo corrispondente non esiste, si taglia un solo anello e un messaggio lo dice. Se l'anello attraversa il piano e contiene lo spigolo corrispondente, si taglia una volta sola. In modalità spigoli, scegliere uno spigolo sceglie anche il suo corrispondente, e Ctrl+R accetta questa coppia. Gli altri strumenti di topologia (estrudi, duplica, suddividi e il coltello) non agiscono sull'altro lato. La sfera e il cilindro hanno triangoli che sono immagini speculari rispetto a X = 0, quindi ogni vertice che Suddividi aggiunge ha un corrispondente. Un solo annulla riporta indietro entrambi i lati. Con il gamepad tocca X e scegli **Live mirror X on / off**.
+**Maiusc+X** accende e spegne lo specchio dal vivo. Quando è acceso, la pagina mostra **MIRROR X**. Sposta, ruota, scala, dipingi, cancella, aggiungi una parte e il taglio ad anello agiscono allora sui vertici o sulle facce scelti e sui loro corrispondenti dall'altra parte del piano X = 0. L'editor trova il corrispondente dalla posizione: il vertice in (-x, y, z), entro 0,001. Un vertice sul piano è il corrispondente di se stesso. Un vertice senza corrispondente cambia da solo. Se scegli entrambi i lati, guida il vertice con il numero più basso e l'altro lo segue. Due strumenti che cambiano la topologia lavorano su entrambi i lati. Maiusc+A aggiunge la parte e la sua immagine speculare: la seconda parte è l'esatta copia speculare, con le facce sempre rivolte all'esterno, e prende l'osso speculare. Se il centro della parte è sul piano (x entro 0,001 da 0), la parte si aggiunge una volta sola. Ctrl+R taglia l'anello dello spigolo scelto e l'anello del suo spigolo corrispondente. Se lo spigolo corrispondente non esiste, si taglia un solo anello e un messaggio lo dice. Se l'anello attraversa il piano e contiene lo spigolo corrispondente, si taglia una volta sola. In modalità spigoli, scegliere uno spigolo sceglie anche il suo corrispondente, e Ctrl+R accetta questa coppia. **Estrudi** (`x`), **suddividi** (`u`) e **inset** (`Shift+I`) agiscono anche attraverso `X = 0`, mentre duplica e il coltello agiscono solo sul lato scelto. La sfera e il cilindro hanno triangoli che sono immagini speculari rispetto a X = 0, quindi ogni vertice che Suddividi aggiunge ha un corrispondente. Un solo annulla riporta indietro entrambi i lati. Con il gamepad tocca X e scegli **Live mirror X on / off**.
 
 ## Ossa
 
@@ -287,7 +295,7 @@ Lavora per parti, non per vertici. Una parte è l'insieme dei vertici di un osso
 - **Give the choice to this bone** è come **Maiusc+B** con questo osso.
 - **Back to the parts** riapre l'elenco.
 
-Quando qualcosa è nascosto, la prima riga dell'elenco è **Show all**. Ogni nascondi e ogni mostra-solo è un passo di annullamento. Un modello senza scheletro risponde "no skeleton". Per fare di un'arma una parte a sé, aggiungi in bm Animator un osso per lei (figlio della mano), poi dai i suoi vertici a quell'osso con **Maiusc+B**.
+Quando qualcosa è nascosto, la prima riga dell'elenco è **Show all**. Ogni nascondi e ogni mostra-solo è un passo di annullamento. Su un modello senza scheletro, **Maiusc+N** apre una barra laterale con i pezzi disconnessi della mesh (caselle per mostrare o nascondere, Maiusc+clic per isolare, Invio per selezionare). Per fare di un'arma una parte a sé, aggiungi in bm Animator un osso per lei (figlio della mano), poi dai i suoi vertici a quell'osso con **Maiusc+B**.
 
 ## Aggancio
 
@@ -371,7 +379,7 @@ Il fantasma ha un budget di facce. Il valore predefinito è 20000. Un modello co
 
 ## La vista
 
-**q** e **e** ruotano, **w** e **s** inclinano, **+** e **-** fanno zoom, **f** inquadra la scelta. **1**, **3**, **7** e **0** danno le viste dritte. Con il mouse: il tasto destro trascinato ruota, quello centrale sposta, la rotella fa zoom.
+**q** e **e** ruotano, **w** e **s** inclinano, **+** e **-** fanno zoom, **f** inquadra la scelta. **1**, **3**, **7** e **0** danno le viste dritte. **Maiusc+Q** divide lo schermo in quattro viste (`TOP`, `3D`, `FRONT`, `SIDE`). **Maiusc+D** scorre gli overlay diagnostici `LINT`, `SCALE` e `SECTION`. Con il mouse: il tasto destro trascinato ruota, quello centrale sposta, la rotella fa zoom, e un clic sulla punta di un asse del gizmo nell'angolo aggancia subito la vista a quell'asse.
 
 ## Attenzione
 
@@ -419,7 +427,7 @@ La scheda SD ha due cartelle per i modelli. `/glb` contiene i file `.glb` che co
 
 Un `.glb` dà colori piatti. La texture di un `.bmm` resta in quel file: le facce che la usavano diventano grigie, perché il progetto ha un suo sheet. Un `.bmm` con uno scheletro lo conserva. Un `.bmm` con più modelli dà il primo.
 
-**Ctrl+S** salva il modello nel progetto, come ogni modello. **x** nella pagina list, **Ctrl+E**, o **Export to /bmm...** nel menu scrive la mesh in `/bmm/NAME.bmm`; se il file c'è già, bm Mesh chiede prima di sostituirlo.
+**Ctrl+S** salva il modello nel progetto, come ogni modello. **x** nella pagina list, **Ctrl+E**, o **Export to /bmm...** nel menu scrive la mesh in `/bmm/NAME.bmm`; se il file c'è già, bm Mesh chiede prima di sostituirlo. Quando importi da Lua con `glb3d()`, impostando `parts = true` i nodi mesh separati del `.glb` restano non saldati come parti distinte. Puoi anche scegliere *New file* (**Ctrl+N**) senza aprire una cartuccia e salvare il modello direttamente in `/bmm` con **Ctrl+S**.
 
 # Tutorial
 

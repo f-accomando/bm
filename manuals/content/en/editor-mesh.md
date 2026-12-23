@@ -96,6 +96,7 @@ Other keys. F3 works only on the list and edit pages, and `[` and `]` are ignore
 | Key | What it does |
 |---|---|
 | F3 | the commands of the page, as a menu |
+| `Ctrl+K` or `/` | open the searchable command palette: type a word to filter all commands, Enter to run |
 | `[` and `]` | the previous and the next mesh |
 | F12 held, or `?` | shows the keys of the page. The bar at the bottom ends with the chip F12 keys: click it for the same list |
 | Ctrl+S | save |
@@ -154,7 +155,7 @@ The edit page draws the model with its edges, a pointer, and a line at the top w
 | X (Shift+X) | live mirror on or off |
 | B (Shift+B) | give the chosen vertices to a bone of the skeleton |
 | v | bone view: the vertex dots take the colour of their bone |
-| N (Shift+N) | parts: the bones as a tree; choose a part, show only it, hide it |
+| N (Shift+N) | parts: on a model with a skeleton, the bones as a tree; without a skeleton, a sidebar of separate pieces |
 | h | show or hide the ghost (the reference model) |
 | H (Shift+H) | load a ghost from `/bmm` or `/glb`, or clear it |
 | [ and ] | the ghost smaller or larger (5 percent each press) |
@@ -168,6 +169,10 @@ The edit page draws the model with its edges, a pointer, and a line at the top w
 | O (Shift+O) | pivot of rotate and scale: centre, origin, base (also inside r and t) |
 | V (Shift+V) | smooth: relax the chosen vertices toward their neighbours |
 | R (Shift+R) | reference pictures: a front and a side picture from `/pics` |
+| W (Shift+W) | semantic select: sharp, boundary, rim, vertical, horizontal, loop, top, sides, coplanar or colour |
+| I (Shift+I) | inset the chosen faces by a typed thickness (live mirror: both sides) |
+| D (Shift+D) | diagnostic view: off, lint (open and non-manifold edges, `WT:OK` badge), scale (dimensions), section (`z = 0`) |
+| Q (Shift+Q) | quad 4-view split: `TOP`, `3D`, `FRONT` and `SIDE` at once |
 | Ctrl+R | loop cut across the chosen edge |
 | Shift+J | knife: cut a triangle between the middles of two chosen edges |
 | Shift+E | bevel: each chosen edge becomes a narrow strip (you type the width) |
@@ -232,6 +237,7 @@ Press **g** to move, **r** to rotate, **t** to scale the choice (the corners of 
 - Type **0** to **9** to enter the exact value (see *Type a value*). **Shift+P** turns the soft move on (see *Soft move*).
 - **Enter** confirms. **Esc** cancels and puts everything back.
 - With the mouse, drag the left button to change the value and click to put it. With the gamepad, A confirms, B cancels and a tap of X switches the axis.
+- **3D transform gizmo.** When something is chosen, X, Y and Z handles appear at the pivot; drag a handle with the mouse to move, rotate or scale along that axis alone.
 
 ### The pivot (Shift+O)
 
@@ -249,6 +255,8 @@ Use *base* to scale a figure and keep its feet on the ground. Use *origin* to tu
 
 - **Shift+V** smooths. One pass moves each chosen vertex halfway to the mean of the vertices that share an edge with it. A vertex on an open border (an edge with one face only), a hidden vertex and a vertex with no edge stay where they are. With the live mirror on, the mirrored vertex gets the mirror image of the result. If nothing can move, a message says so. One pass is one undo step. Press **Shift+V** again to smooth more.
 - **x** extrudes the chosen faces; they then move along the normal.
+- **Shift+W** opens semantic select (sharp, boundary, rim, vertical, horizontal, loop, top, sides, coplanar or colour). **Shift+I** insets the chosen faces by a typed thickness.
+- From **Ctrl+K** (or **F3**), you can run **shell** (solidify), **cone**, **torus**, **revolve** (lathe), **linear array**, **radial array**, **ground** (put the base at `y = 0`), **place on**, **parametric pipe** (`box 1 1 1 | bevel 0.1 | ground`), and **Mesh Doctor** (check mesh invariants and repair degenerate faces, duplicate vertices and flipped normals).
 - **j** makes a face on 3 or 4 chosen vertices, in the order you chose them, turned towards the camera. It works in vertex mode only.
 - **k** merges the chosen vertices in their middle; **K** welds the vertices that are at the same point (with flag 4 of `draw3d` the faces around look smooth).
 - **Del** deletes: in vertex mode the vertices and the faces that use them, in face mode the faces.
@@ -260,7 +268,7 @@ Use *base* to scale a figure and keep its feet on the ground. Use *origin* to tu
 
 ## Live mirror
 
-**Shift+X** turns the live mirror on and off. While it is on, the page shows **MIRROR X**. Move, rotate, scale, paint, delete, add a part and the loop cut then act on the chosen vertices or faces and on their counterparts across the plane X = 0. The editor finds the counterpart by position: the vertex at (-x, y, z), within 0.001. A vertex on the plane is its own counterpart. A vertex with no counterpart changes alone. If you choose both sides, the vertex with the lower number leads and the other follows. Two tools that change the topology work on both sides. Shift+A adds the part and its mirror image: the second part is the exact mirror copy, with the faces still looking out, and it takes the mirror bone. If the middle of the part is on the plane (x within 0.001 of 0), the part is added once. Ctrl+R cuts the ring of the chosen edge and the ring of its counterpart edge. If the counterpart edge does not exist, one ring is cut and a message tells it. If the ring crosses the plane and holds the counterpart edge, it is cut once. In edge mode, choosing an edge also chooses its counterpart, and Ctrl+R accepts that pair. The other topology tools (extrude, duplicate, subdivide and the knife) do not act on the other side. The sphere and the cylinder have triangles that are mirror images across X = 0, so every vertex that Subdivide adds has a counterpart. One undo takes back both sides. With the gamepad, tap X and pick **Live mirror X on / off**.
+**Shift+X** turns the live mirror on and off. While it is on, the page shows **MIRROR X**. Move, rotate, scale, paint, delete, add a part and the loop cut then act on the chosen vertices or faces and on their counterparts across the plane X = 0. The editor finds the counterpart by position: the vertex at (-x, y, z), within 0.001. A vertex on the plane is its own counterpart. A vertex with no counterpart changes alone. If you choose both sides, the vertex with the lower number leads and the other follows. Two tools that change the topology work on both sides. Shift+A adds the part and its mirror image: the second part is the exact mirror copy, with the faces still looking out, and it takes the mirror bone. If the middle of the part is on the plane (x within 0.001 of 0), the part is added once. Ctrl+R cuts the ring of the chosen edge and the ring of its counterpart edge. If the counterpart edge does not exist, one ring is cut and a message tells it. If the ring crosses the plane and holds the counterpart edge, it is cut once. In edge mode, choosing an edge also chooses its counterpart, and Ctrl+R accepts that pair. **Extrude** (`x`), **subdivide** (`u`) and **inset** (`Shift+I`) also act across `X = 0`, while duplicate and the knife act only on the chosen side. The sphere and the cylinder have triangles that are mirror images across X = 0, so every vertex that Subdivide adds has a counterpart. One undo takes back both sides. With the gamepad, tap X and pick **Live mirror X on / off**.
 
 ## Bones
 
@@ -287,7 +295,7 @@ Work by parts, not by vertices. A part is all the vertices of one bone. Press **
 - **Give the choice to this bone** is the same as **Shift+B** with this bone.
 - **Back to the parts** opens the list again.
 
-When something is hidden, the first row of the list is **Show all**. Each hide and each show-only is one undo step. A model with no skeleton answers "no skeleton". To make a weapon a part of its own, add a bone for it in bm Animator (a child of the hand), then give its vertices to that bone with **Shift+B**.
+When something is hidden, the first row of the list is **Show all**. Each hide and each show-only is one undo step. On a model without a skeleton, **Shift+N** opens a sidebar listing the disconnected pieces of the mesh (checkboxes to show or hide, Shift+click to isolate, Enter to select). To make a weapon a part of its own, add a bone for it in bm Animator (a child of the hand), then give its vertices to that bone with **Shift+B**.
 
 ## Snap
 
@@ -371,7 +379,7 @@ The ghost has a budget of faces. The default is 20000. A model with more faces s
 
 ## The view
 
-**q** and **e** turn, **w** and **s** tilt, **+** and **-** zoom, **f** frames the choice. **1**, **3**, **7** and **0** give the straight views. With the mouse: the right button dragged turns, the middle one moves, the wheel zooms.
+**q** and **e** turn, **w** and **s** tilt, **+** and **-** zoom, **f** frames the choice. **1**, **3**, **7** and **0** give the straight views. **Shift+Q** splits the screen into four views (`TOP`, `3D`, `FRONT`, `SIDE`). **Shift+D** cycles the `LINT`, `SCALE` and `SECTION` diagnostic overlays. With the mouse: the right button dragged turns, the middle one moves, the wheel zooms, and clicking an axis tip on the corner view-axis gizmo snaps straight to that axis view.
 
 ## Caveats
 
@@ -419,7 +427,7 @@ The SD card has two folders for models. `/glb` holds `.glb` files that you copy 
 
 A `.glb` gives flat colours. The texture of a `.bmm` stays in that file: the faces that used it turn grey, because the project has its own sheet. A `.bmm` with a skeleton keeps it. A `.bmm` with several models gives the first one.
 
-**Ctrl+S** saves the model in the project, as for any model. **x** on the list page, **Ctrl+E**, or **Export to /bmm...** in the menu writes the mesh to `/bmm/NAME.bmm`; if the file is there, bm Mesh asks before it replaces it.
+**Ctrl+S** saves the model in the project, as for any model. **x** on the list page, **Ctrl+E**, or **Export to /bmm...** in the menu writes the mesh to `/bmm/NAME.bmm`; if the file is there, bm Mesh asks before it replaces it. When importing from Lua with `glb3d()`, setting `parts = true` keeps separate `.glb` mesh nodes unwelded as distinct parts. You can also choose *New file* (**Ctrl+N**) with no cartridge open and save the model directly to `/bmm` with **Ctrl+S**.
 
 # Tutorials
 

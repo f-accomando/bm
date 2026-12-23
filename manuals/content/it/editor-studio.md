@@ -92,8 +92,11 @@ bm Studio ha due pagine, scelte con i tasti F (o **Y + sinistra/destra** sul gam
 | `b` | - | Mostra le facce viste da dietro, più scure |
 | `g` | - | Mostra o nasconde la griglia (strumenti block e tile) |
 | `F12` o `?` tenuti premuti | - | Mostrano i tasti della pagina |
+| `Ctrl+K` o `/` | - | Apre la palette comandi con ricerca: scrivi per filtrare uno strumento o azione, Invio per eseguirlo |
+| `Shift+T` | - | Mostra o nasconde il dock rapido UV 4x2 nel pannello (clic su una tessera per sceglierla) |
+| `Shift+U` | - | Mostra o nasconde l'overlay UV checker sulle facce con texture (croce e tacca del bordo superiore) |
 
-Con il mouse: nella vista, il tasto destro trascinato gira e inclina, il tasto centrale trascinato sposta, la rotella ingrandisce. Il puntatore è il cursore: il tasto sinistro fa quello che fa lo spazio.
+Con il mouse: nella vista, il tasto destro trascinato gira e inclina, il tasto centrale trascinato sposta, la rotella ingrandisce. Un clic sulla punta di un asse del gizmo nell'angolo aggancia la vista lungo quell'asse. Il puntatore è il cursore: il tasto sinistro fa quello che fa lo spazio.
 
 ## Da sapere
 
@@ -162,7 +165,7 @@ Premi **Tab** (sul gamepad **Y**) per aprire lo sheet.
 | `Tab` | Chiude senza cambiare |
 
 - Una selezione di più tessere si mette in un colpo solo: una porta alta due tessere è un solo inserimento.
-- Fuori dallo sheet, **r** ruota il pennello di un quarto di giro solo con gli strumenti 1-2 (con lo strumento 3, selezione, **r** ruota le facce scelte), e **h** specchia il pennello con qualsiasi strumento. **x** prende la tessera o il colore dalla faccia sotto il cursore.
+- Fuori dallo sheet, **r** ruota il pennello di un quarto di giro solo con gli strumenti 1-2 (con lo strumento 3, selezione, **r** ruota le facce scelte), e **h** specchia il pennello con qualsiasi strumento. **x** prende la tessera o il colore dalla faccia sotto il cursore con gli strumenti 1, 2, 4 e 5 (con lo strumento 3, selezione, **x** estrude le facce scelte).
 - Con un colore come pennello, le facce prendono un colore piatto e nessuna texture.
 
 ![Il selettore di tessere: lo sheet, la selezione e la tessera ingrandita](shots/editor-studio-tiles.png)
@@ -179,6 +182,8 @@ Le frecce portano il puntatore sulla faccia più vicina in quella direzione sull
 | `a` | Tutte le facce, oppure nessuna se alcune sono scelte |
 | `c` | Tutte le facce unite a quelle scelte: un intero oggetto |
 | `g` | Sposta (vedi sotto) |
+| `x` | Estrude le facce scelte verso l'esterno di 0.5 unità |
+| `Shift+E` | Smussa gli spigoli vivi (oltre 30 gradi) delle facce scelte di una larghezza digitata |
 | `r` / `t` / `m` | Ruota / capovolge / specchia |
 | `n` | Mostra l'altro lato della faccia |
 | `Enter` | Mette sulle facce la tessera del pennello |
@@ -245,6 +250,9 @@ Premi **F2**. L'elenco a sinistra contiene i modelli del file. Sopra la vista, t
 | `m` | Crea un modello da un'immagine |
 | `c` | Classe mappa del modello: non detta, solid, floor o decor (i flag del modello, per un kit di mappa) |
 | `i` | Margine della texture: 0, 0.125, 0.25, 0.5 pixel |
+| `h` | Crea un modello di collisione solido (`_col`): box, cilindro, capsula o inviluppo convesso |
+| `Shift+L` | Genera due modelli LOD a dettaglio ridotto (`_l1` al 50% dei triangoli, `_l2` al 25%) |
+| `p` | Crea un modello da una pipeline parametrica digitata (per esempio `box 1 1 1 \| bevel 0.1 \| ground`) |
 
 ![La pagina models: l'elenco, i conteggi e il modello che gira](shots/editor-studio-models.png)
 

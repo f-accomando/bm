@@ -105,6 +105,7 @@ The layout is the one of the other console apps: on the left a panel with lists,
 | `Ctrl+Z`, `Ctrl+Y` | undo, redo |
 | `[`, `]` | previous, next model |
 | `F12` held, or `?` | show the keys of the page |
+| `Ctrl+K` or `/` | open the searchable command palette (click the corner axis gizmo to snap the camera) |
 | `+`, `-` | zoom the 3D view |
 | `Alt` + arrows | turn the camera |
 
@@ -139,6 +140,9 @@ The layout is the one of the other console apps: on the left a panel with lists,
 | `x` or Del | delete the bone |
 | `k` | skin: each face follows its nearest bone |
 | `K` | skin: each corner follows its nearest bone (smooth) |
+| `Shift+B` | topo skin (rigid): geodesic and midline-aware, so left and right limbs do not grab across a gap |
+| `Shift+G` | topo skin (smooth): each corner follows its geodesic bone |
+| `Shift+S` | mark or clear the bone as a socket (`[SOCKET]` badge and crosshair on its tail; exported in F4 as a `kind = 3` box) |
 | `v` | skin mode: choose faces by hand |
 | `h` | show only the faces of this bone; again: with the bones below it; again: all |
 | `o` `i` | turn axis x, y, z / turn step 5, 15, 45, 90 degrees |
@@ -163,6 +167,8 @@ Example: the Hunter in `dnhunter.bmm` has the saw on its own bone, `grip.R`, a c
 | Key | What it does |
 |---|---|
 | `n` | new animation |
+| `Shift+P` | add a procedural animation (`walk`, `run`, `idle` or `jump`) fitted to the skeleton |
+| `Shift+E` | cycle a timeline event marker on the current frame (`HIT`, `SFX`, `SPAWN`, `CANCEL`, or none) |
 | PgUp, PgDn | previous, next animation |
 | up, down | choose the bone |
 | left, right | one frame back, forward |
@@ -263,6 +269,8 @@ The skeleton is what lets one model have many animations at small cost: the game
 
 - **k** gives each face to its nearest bone: rigid parts, good for robots and boxy characters.
 - **K** gives each corner to its nearest bone: the model stretches at the joints.
+- **Shift+B** (rigid) and **Shift+G** (smooth) run geodesic midline-aware skinning (`topo_skin`): distance is measured along the connected surface and respects the `X = 0` midline, preventing an arm from grabbing torso or opposite-side faces across empty space.
+- **Shift+S** marks or clears a bone as a socket: a cyan crosshair and `[SOCKET]` badge appear on its tail, and F4 exports it as a box of `kind = 3`.
 - In skin mode (**v**), if you have marked faces, **k** and **K** work only on them.
 - **t** tests the skin. It bends each bone in turn by 45 degrees (around x and around z) and marks in red the faces that break: a face whose edge grows to more than 1.6 times its length (it stretches), or a corner shared with a face of another bone that comes apart by more than 2% of the model's height (the skin tears). The status line says how many faces are red and which bone's bend marks most, or that the skin holds. Press **t** again to switch the test off. Then choose the red faces with **v** and give them to a bone with **a**.
 - Auto skin (**k**, **K**) switches the test off.
@@ -296,6 +304,8 @@ A walk cycle is a handful of poses. You make the poses, bm Animator makes the mo
 
 - The timeline runs at **12 frames per second**.
 - A new animation (**n**) is called `anim1`, `anim2`... It lasts 1 second (12 frames), loops, and has a keyframe at the start with the rest pose.
+- **Shift+P** adds a procedural animation (`walk`, `run`, `idle` or `jump`) fitted to the skeleton.
+- **Shift+E** cycles a timeline event marker on the current frame (`HIT`, `SFX`, `SPAWN`, `CANCEL`, or none). Markers appear as coloured pips on the timeline and as `[EVENT: ...]` in the header.
 - **Every turn of a bone is a keyframe** at the current time: turn the bone and the keyframe is there.
 - **g** switches the same keys from turning to moving the bone (a small step; nothing else changes).
 - **Loop** on: after the last keyframe the animation goes on to the first one, over the rest of the length. A looping animation needs no keyframe at its last frame.
@@ -365,6 +375,8 @@ Up and down choose a row, left and right change it.
 | colours | all, 32, 16 or 8 |
 | fill | 50 % to 160 %: how much of the frame the model fills |
 | hitboxes | from bones, or none |
+| naming | `one zone` (`model_animation`) or `per dir (_s _e...)` (one zone per direction: `_s`, `_n`, `_e`, `_w`, `_se`, `_ne`, `_nw`, `_sw`) |
+| layer | `all`, or `<bone> tree` (draws only that bone and its children, framed to the full model so equipment layers align) |
 
 The preview on the right turns through the directions while the animation plays, at its size, and also twice as big when the size is 64 or less. Under the settings the screen says how many pixels the sprites will take in the sheet.
 
@@ -380,13 +392,15 @@ With **hitboxes** on, every bone becomes a box in every frame: a rectangle aroun
 
 Name your bones with this in mind: a bone called `sword` makes a hitbox, a bone called `arm.L` makes a hurtbox.
 
+Bones marked as sockets (**Shift+S** in F2) also emit a box of numeric `kind` `3` around the bone's tail in every frame. Frames with a timeline event (**Shift+E** in F3) emit an event box of numeric `kind` `4` (`HIT`), `5` (`SFX`), `6` (`SPAWN`) or `7` (`CANCEL`).
+
 ## Putting the sprites in the sheet
 
 Press **Enter**. The screen says `drawing the sprites...` while it works, in steps: drawing, outline, colours, then putting them in the sheet.
 
 - The sprites go **below what the sheet already has**, enlarging the sheet if needed (never past 4096 pixels).
 - One row of frames per direction: frame `f` of direction `d` is at `x0 + f * size`, `y0 + d * size`.
-- The page adds a **zone** to the sheet, named after the model and the animation in small letters (`model_animation`, up to 16 characters), with the frame count and the speed (frames divided by the animation's length). A zone with the same name is replaced. If it was a stack zone, it keeps its slices when the new zone still fits the sheet.
+- The page adds a **zone** to the sheet, named after the model and the animation in small letters (`model_animation`, up to 16 characters), with the frame count and the speed (frames divided by the animation's length). With `naming` set to `per dir`, it registers one zone per direction (`_s`, `_e`, ...) with its own boxes. A zone with the same name is replaced. If it was a stack zone, it keeps its slices when the new zone still fits the sheet.
 - The boxes are made in the editor session (the cartridge's BOXES section), for the zone, frame by frame (from frame 1), taken from the first direction. It was not confirmed that Ctrl+S writes them to the file.
 - A line at the bottom shows the zone and the `sspr()` call to draw the frames.
 
@@ -413,7 +427,7 @@ Rename a bone to `sword` in F2, bake again and look at the preview: its box turn
 
 ## What it does
 
-**Ctrl+S** writes your work into the project file. Only the MESH and ANIM sections change (and the sprite sheet, if you put sprites in it). It was not confirmed whether the SPRITES and BOXES sections (the zones and boxes made in the session) are written too. The game's code, map, cover and sounds stay byte for byte.
+**Ctrl+S** writes your work into the project file. Only the MESH and ANIM sections change (and the sprite sheet, if you put sprites in it). When a model has bone sockets or timeline events, **Ctrl+S** also stores them in a trailing `--@bm_anim_meta` comment in the project's Lua code without changing the binary `ANIM` section. It was not confirmed whether the SPRITES and BOXES sections (the zones and boxes made in the session) are written too. The rest of the game's code, map, cover and sounds stay byte for byte.
 
 ## Good to know
 
@@ -470,9 +484,9 @@ All these calls are in the 3D API (`docs/api/light3d.md`). The animation is part
 |---|---|
 | `zspr(name, x, y, [frame, flip_x, flip_y, zoom])` | draws the zone made by F4; without `frame` it runs by itself at the zone's speed |
 | `zone(name)` | `x, y, w, h, frames, fps, slices` of the zone; `slices` is 0 unless it is a stack zone |
-| `zboxes(name, [frame, kind])` | the boxes of the zone: `{x, y, w, h, kind, frame}`, with `kind` `"hurt"`, `"hit"` or `"body"` |
+| `zboxes(name, [frame, kind])` | the boxes of the zone: `{x, y, w, h, kind, frame}`, with `kind` `"hurt"`, `"hit"` or `"body"` (or numeric `3` for a socket and `4`..`7` for `HIT`, `SFX`, `SPAWN`, `CANCEL`) |
 
-`zspr` draws the first direction. For the other directions use `sspr()` with the numbers on the line at the bottom of F4.
+`zspr` draws the first direction when `naming` is `one zone`; for the other directions use `sspr()` with the numbers on the line at the bottom of F4. With `per dir` naming, each direction is its own zone (for example `zspr("hero_walk_e", x, y)`).
 
 ## Code to copy
 
@@ -575,10 +589,8 @@ Lengthen the animation with `>` to slow the walk, shorten it with `<` to speed i
 
 ## What bm Animator does not do
 
-- There are no event markers on the timeline (a hit frame, a sound): the game must count the frames itself.
-- There are no socket points: the 2D position of a hand or of a muzzle is not exported with the sprites. In 3D use `bone3d()`.
-- The sprites are drawn as one block: there are no separate layers for armour or weapons.
-- The sprite names have no direction suffixes: one zone per animation, directions in rows.
+- It does not blend multiple bones on one vertex (each corner follows one bone; no multi-bone weight painting).
+- It does not build or edit mesh faces and vertices (use bm Studio or bm Mesh for geometry).
 
 ## Caveats
 

@@ -298,8 +298,8 @@
  "api-tools": {
   "chapters": {
    "1": {
-    "en": "97e63767823b",
-    "it": "ca31e0c05fd8",
+    "en": "833d8b6e995d",
+    "it": "4097e4678939",
     "title": "The cartridge file"
    },
    "2": {
@@ -308,31 +308,31 @@
     "title": "The sections of a cartridge"
    },
    "3": {
-    "en": "6251b90dac03",
-    "it": "84f48b968589",
+    "en": "5850be3d65a5",
+    "it": "8ba6d3eeac6d",
     "title": "The API for tools"
    },
    "4": {
-    "en": "2a408c816dcc",
-    "it": "c97eeb6cd646",
+    "en": "6e5c3e05ea32",
+    "it": "23e02440ae61",
     "title": "Resource files and sharing assets"
    },
    "5": {
-    "en": "df023b878f23",
-    "it": "4339df8ea105",
+    "en": "b2386b08710d",
+    "it": "ff1cfcbd71a7",
     "title": "The project layout"
    },
    "6": {
-    "en": "7b9b66c2241b",
-    "it": "de929581f8e6",
+    "en": "552157eafb85",
+    "it": "2ed5ec32ba18",
     "title": "Screenshots for developers"
    }
   },
   "sources": {
-   "docs/PROJECT-LAYOUT.md": "760e5d610fea",
-   "docs/RISORSE.md": "2efaa037e033",
-   "docs/SCREENSHOTS.md": "e880a1831e45",
-   "docs/api/tools.md": "f1bd002d1338"
+   "docs/PROJECT-LAYOUT.md": "801cbd707af0",
+   "docs/RISORSE.md": "092db05cb47d",
+   "docs/SCREENSHOTS.md": "01c76e04ec8d",
+   "docs/api/tools.md": "e59fcc02240f"
   }
  },
  "bml": {
@@ -449,23 +449,23 @@
  "characters": {
   "chapters": {
    "1": {
-    "en": "74a7257465a4",
-    "it": "05cb3bd91459",
+    "en": "d21aac1212af",
+    "it": "2ed25d5b379d",
     "title": "What this manual covers"
    },
    "10": {
-    "en": "8d19367eb772",
-    "it": "36590adeadea",
+    "en": "f1da0dfd05ad",
+    "it": "af0c09aab4a2",
     "title": "3D models"
    },
    "11": {
-    "en": "d8a78791530b",
-    "it": "d2f163c04145",
+    "en": "f94dc3a8d45b",
+    "it": "938c8c110226",
     "title": "Drawing and animating in the game"
    },
    "12": {
-    "en": "1ca896afb666",
-    "it": "63d0c2340551",
+    "en": "fd47e283c910",
+    "it": "97b54749e2b3",
     "title": "Optimising 3D models"
    },
    "13": {
@@ -479,8 +479,8 @@
     "title": "Tips and limits"
    },
    "2": {
-    "en": "3fe12a2a02eb",
-    "it": "359858de036d",
+    "en": "54b3fad43c5a",
+    "it": "f891830ee0df",
     "title": "Choosing a technique"
    },
    "3": {
@@ -499,43 +499,43 @@
     "title": "Top-down characters, 4 directions"
    },
    "6": {
-    "en": "e278daa87c18",
-    "it": "2885e5d16441",
+    "en": "c24f6dbe5279",
+    "it": "8b25e6cba403",
     "title": "Top-down characters, 8 directions"
    },
    "7": {
-    "en": "b2c509ca7c00",
-    "it": "cfd06494ca2c",
+    "en": "3439beacd7f2",
+    "it": "a0cd219e13e7",
     "title": "Optimising sprites"
    },
    "8": {
-    "en": "5daeaeddca72",
-    "it": "d6f84ecebf8e",
+    "en": "64c3b6b2c2b6",
+    "it": "f5716eeee1b9",
     "title": "Pre-rendered 2D"
    },
    "9": {
-    "en": "371f94ddffd8",
-    "it": "3ba4f5a77bcb",
+    "en": "f7a4bc22abdb",
+    "it": "788681b87a38",
     "title": "Meshes"
    }
   },
   "sources": {
-   "bm/animator/main.lua": "c0848d2b54a3",
-   "bm/mesh/main.lua": "2f96f4c4d132",
-   "bm/pixel/main.lua": "ff4d7d19619e",
-   "bm/studio/main.lua": "a445dc610bdc",
-   "bm/titan/build/mkrobot.py": "72c7aff21afd",
-   "bm/yharnam/build/mkassets.py": "86bfe9f06612",
-   "core/tools/cutout2mesh.py": "a2a57f9737c1",
-   "core/tools/img2mesh.py": "db3364221d4a",
-   "docs/api/draw.md": "45c6e61a67be",
-   "docs/api/light3d.md": "5ef4a3fd4193",
-   "docs/design/games-architecture.md": "171234de457d",
-   "docs/design/suite-animator.md": "be49ad9d4cf9",
-   "docs/design/suite-pixel.md": "bbfd8d899dda",
-   "docs/progress/graphics.md": "48a8c75083b2",
-   "docs/progress/tools.md": "66ee167893d7",
-   "docs/progress/yharnam.md": "98213d6bc581"
+   "bm/animator/main.lua": "4391565ef64c",
+   "bm/mesh/main.lua": "61fafaca335d",
+   "bm/pixel/main.lua": "2528f25be7f4",
+   "bm/studio/main.lua": "b3b8932258e7",
+   "bm/titan/build/mkrobot.py": "f31f70c57073",
+   "bm/yharnam/build/mkassets.py": "8e972b12112f",
+   "core/tools/cutout2mesh.py": "ded45fecf00e",
+   "core/tools/img2mesh.py": "872200328f7d",
+   "docs/api/draw.md": "71a1a10cd4b8",
+   "docs/api/light3d.md": "7a4a7b5b1f9c",
+   "docs/design/games-architecture.md": "9a0d8b349951",
+   "docs/design/suite-animator.md": "6c213d9ef267",
+   "docs/design/suite-pixel.md": "7b344b867576",
+   "docs/progress/graphics.md": "116108d439c3",
+   "docs/progress/tools.md": "aef16f1ca0df",
+   "docs/progress/yharnam.md": "2bc4f99187dc"
   }
  },
  "editor-animator": {
@@ -546,8 +546,8 @@
     "title": "What bm Animator is"
    },
    "10": {
-    "en": "16a37d3c3ea8",
-    "it": "8fa28b70ff7f",
+    "en": "578a1440684b",
+    "it": "79d7584c9e7b",
     "title": "Tips and limits"
    },
    "2": {
@@ -556,33 +556,33 @@
     "title": "Opening"
    },
    "3": {
-    "en": "c2affa9d7e92",
-    "it": "8a9f03d0ab4d",
+    "en": "83b67e16b4be",
+    "it": "e42bd51a69dd",
     "title": "The screen and the controls"
    },
    "4": {
-    "en": "ca46bc25caf8",
-    "it": "0311a9ed3f72",
+    "en": "f8214105aeee",
+    "it": "2025805cc469",
     "title": "Bones and rigging"
    },
    "5": {
-    "en": "7286b13c6d92",
-    "it": "0b194066338f",
+    "en": "fd38f53f4c10",
+    "it": "24265f774f0f",
     "title": "Keyframes and clips"
    },
    "6": {
-    "en": "151b3afa42ca",
-    "it": "3cdbf6eff155",
+    "en": "af47ea609323",
+    "it": "a18d97bbbac0",
     "title": "Hitboxes and baking sprites (F4)"
    },
    "7": {
-    "en": "efbfdddfc974",
-    "it": "2353336df7f0",
+    "en": "d003af2bf465",
+    "it": "2bc774d90457",
     "title": "Saving and exporting"
    },
    "8": {
-    "en": "6e61ebd53c5e",
-    "it": "43e19617f839",
+    "en": "f46762da10b8",
+    "it": "4d4b0462efdc",
     "title": "Using the animation in a game"
    },
    "9": {
@@ -592,11 +592,11 @@
    }
   },
   "sources": {
-   "bm/animator/main.lua": "c0848d2b54a3",
-   "docs/RISORSE.md": "2efaa037e033",
-   "docs/design/suite-animator.md": "be49ad9d4cf9",
-   "docs/progress/tools.md": "66ee167893d7",
-   "sdk/README.md": "2a6f102e097a"
+   "bm/animator/main.lua": "4391565ef64c",
+   "docs/RISORSE.md": "092db05cb47d",
+   "docs/design/suite-animator.md": "6c213d9ef267",
+   "docs/progress/tools.md": "aef16f1ca0df",
+   "sdk/README.md": "missing"
   }
  },
  "editor-code": {
@@ -673,13 +673,13 @@
     "title": "Opening"
    },
    "3": {
-    "en": "13634f7cc663",
-    "it": "62420f139685",
+    "en": "446c93cf4a33",
+    "it": "467cfa2a94ce",
     "title": "The screen and the controls"
    },
    "4": {
-    "en": "9255570dcd67",
-    "it": "d06e348fb95b",
+    "en": "4a5db3e30a6d",
+    "it": "8fe9aaf855ee",
     "title": "Selecting and moving"
    },
    "5": {
@@ -688,8 +688,8 @@
     "title": "The preview and cart_meshes"
    },
    "6": {
-    "en": "7e937ec8b933",
-    "it": "9e39010fe02b",
+    "en": "6b2c99917241",
+    "it": "1489b985eb6b",
     "title": "Saving"
    },
    "7": {
@@ -704,11 +704,11 @@
    }
   },
   "sources": {
-   "bm/mesh/main.lua": "2f96f4c4d132",
-   "docs/RISORSE.md": "2efaa037e033",
-   "docs/design/suite-studio-mesh.md": "fb92e52de055",
-   "docs/progress/tools.md": "66ee167893d7",
-   "sdk/README.md": "2a6f102e097a"
+   "bm/mesh/main.lua": "61fafaca335d",
+   "docs/RISORSE.md": "092db05cb47d",
+   "docs/design/suite-studio-mesh.md": "c9111d1b0ee2",
+   "docs/progress/tools.md": "aef16f1ca0df",
+   "sdk/README.md": "missing"
   }
  },
  "editor-pixel": {
@@ -902,13 +902,13 @@
     "title": "Opening a project or a game"
    },
    "3": {
-    "en": "7ecf4103f960",
-    "it": "eeabaa336bc9",
+    "en": "9d53430e34d5",
+    "it": "cffbd2dbcb1c",
     "title": "The screen and the 3D view"
    },
    "4": {
-    "en": "8de710a11eb8",
-    "it": "1467b8180b69",
+    "en": "5334380a1a7b",
+    "it": "5b2f4a19536e",
     "title": "Building: tiles and blocks"
    },
    "5": {
@@ -917,13 +917,13 @@
     "title": "Painting a model"
    },
    "6": {
-    "en": "f23764d4674e",
-    "it": "9f9a12e7cc22",
+    "en": "7ac539da1f1f",
+    "it": "01f186330837",
     "title": "The models page and mesh reduction"
    },
    "7": {
-    "en": "a139ede1dcc2",
-    "it": "f3318ad902b3",
+    "en": "42a1c3ecce88",
+    "it": "0cc4ac2ffcb6",
     "title": "Saving and exporting"
    },
    "8": {
@@ -938,11 +938,11 @@
    }
   },
   "sources": {
-   "bm/studio/main.lua": "a445dc610bdc",
-   "docs/RISORSE.md": "2efaa037e033",
-   "docs/design/suite-studio-mesh.md": "fb92e52de055",
-   "docs/progress/tools.md": "66ee167893d7",
-   "sdk/README.md": "2a6f102e097a"
+   "bm/studio/main.lua": "b3b8932258e7",
+   "docs/RISORSE.md": "092db05cb47d",
+   "docs/design/suite-studio-mesh.md": "c9111d1b0ee2",
+   "docs/progress/tools.md": "aef16f1ca0df",
+   "sdk/README.md": "missing"
   }
  },
  "editor-write": {

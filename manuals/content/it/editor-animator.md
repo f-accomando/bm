@@ -105,6 +105,7 @@ La disposizione è quella delle altre app della console: a sinistra un pannello 
 | `Ctrl+Z`, `Ctrl+Y` | annulla, ripeti |
 | `[`, `]` | modello precedente, successivo |
 | `F12` tenuto, o `?` | mostra i tasti della pagina |
+| `Ctrl+K` o `/` | apre la palette comandi con ricerca (clic sul gizmo nell'angolo per agganciare la vista) |
 | `+`, `-` | zoom della vista 3D |
 | `Alt` + frecce | ruota la camera |
 
@@ -139,6 +140,9 @@ La disposizione è quella delle altre app della console: a sinistra un pannello 
 | `x` o Canc | elimina l'osso |
 | `k` | pelle: ogni faccia segue l'osso più vicino |
 | `K` | pelle: ogni angolo segue l'osso più vicino (morbida) |
+| `Shift+B` | pelle topo (rigida): geodetica e attenta alla linea mediana, così gli arti destri e sinistri non prendono facce dall'altro lato |
+| `Shift+G` | pelle topo (morbida): ogni angolo segue l'osso geodetico |
+| `Shift+S` | segna o toglie l'osso come socket (badge `[SOCKET]` e mirino sulla coda; esportato in F4 come box `kind = 3`) |
 | `v` | modalità pelle: scegli le facce a mano |
 | `h` | mostra solo le facce di questo osso; ancora: con le ossa sotto di lui; ancora: tutte |
 | `o` `i` | asse di rotazione x, y, z / passo di rotazione 5, 15, 45, 90 gradi |
@@ -163,6 +167,8 @@ Esempio: il Cacciatore di `dnhunter.bmm` ha la sega su un osso a parte, `grip.R`
 | Tasto | Cosa fa |
 |---|---|
 | `n` | nuova animazione |
+| `Shift+P` | aggiunge un'animazione procedurale (`walk`, `run`, `idle` o `jump`) adattata allo scheletro |
+| `Shift+E` | scorre un marcatore evento sulla timeline al fotogramma corrente (`HIT`, `SFX`, `SPAWN`, `CANCEL` o nessuno) |
 | PgSu, PgGiù | animazione precedente, successiva |
 | su, giù | scegli l'osso |
 | sinistra, destra | un fotogramma indietro, avanti |
@@ -263,6 +269,8 @@ Lo scheletro permette a un modello di avere tante animazioni a basso costo: il g
 
 - **k** dà ogni faccia al suo osso più vicino: parti rigide, adatto a robot e personaggi squadrati.
 - **K** dà ogni angolo al suo osso più vicino: il modello si allunga alle giunture.
+- **Shift+B** (rigida) e **Shift+G** (morbida) eseguono lo skinning geodetico attento alla linea mediana (`topo_skin`): la distanza è misurata lungo la superficie connessa e rispetta il piano `X = 0`, impedendo a un braccio di catturare facce del busto o del lato opposto attraverso lo spazio vuoto.
+- **Shift+S** segna o toglie un osso come socket: un mirino azzurro e il badge `[SOCKET]` compaiono sulla coda, e F4 lo esporta come box `kind = 3`.
 - In modalità pelle (**v**), se hai segnato delle facce, **k** e **K** lavorano solo su quelle.
 - **t** prova la pelle. Piega ogni osso a turno di 45 gradi (attorno a x e attorno a z) e segna in rosso le facce che si rompono: una faccia con un lato che cresce oltre 1,6 volte la sua lunghezza (si allunga), o un angolo condiviso con una faccia di un altro osso che si stacca di più del 2% dell'altezza del modello (la pelle si strappa). La riga di stato dice quante facce sono rosse e quale osso, piegato, ne segna di più, oppure che la pelle regge. Premi **t** di nuovo per spegnere la prova. Poi scegli le facce rosse con **v** e dalle a un osso con **a**.
 - La pelle automatica (**k**, **K**) spegne la prova.
@@ -296,6 +304,8 @@ Un ciclo di camminata sono poche pose. Tu fai le pose, bm Animator fa il movimen
 
 - La timeline va a **12 fotogrammi al secondo**.
 - Una nuova animazione (**n**) si chiama `anim1`, `anim2`... Dura 1 secondo (12 fotogrammi), fa il loop, e ha un keyframe all'inizio con la posa a riposo.
+- **Shift+P** aggiunge un'animazione procedurale (`walk`, `run`, `idle` o `jump`) adattata allo scheletro.
+- **Shift+E** scorre un marcatore evento sulla timeline al fotogramma corrente (`HIT`, `SFX`, `SPAWN`, `CANCEL` o nessuno). I marcatori appaiono come pallini colorati sulla timeline e come `[EVENT: ...]` nell'intestazione.
 - **Ogni rotazione di un osso è un keyframe** all'istante corrente: ruota l'osso e il keyframe c'è.
 - **g** fa passare gli stessi tasti da ruotare a spostare l'osso (un piccolo passo; nient'altro cambia).
 - **Loop** attivo: dopo l'ultimo keyframe l'animazione prosegue verso il primo, sul resto della durata. Un'animazione in loop non ha bisogno di un keyframe all'ultimo fotogramma.
@@ -365,6 +375,8 @@ Su e giù scelgono una riga, sinistra e destra la cambiano.
 | colours | tutti, 32, 16 o 8 |
 | fill | dal 50 % al 160 %: quanta parte del fotogramma riempie il modello |
 | hitboxes | dalle ossa, o nessuna |
+| naming | `one zone` (`model_animation`) o `per dir (_s _e...)` (una zona per direzione: `_s`, `_n`, `_e`, `_w`, `_se`, `_ne`, `_nw`, `_sw`) |
+| layer | `all`, o `<bone> tree` (disegna solo quell'osso e i suoi figli, inquadrati sul modello intero così gli strati coincidono) |
 
 L'anteprima a destra gira tra le direzioni mentre l'animazione procede, alla sua dimensione, e anche al doppio quando la dimensione è 64 o meno. Sotto le impostazioni lo schermo dice quanti pixel occuperanno gli sprite nello sheet.
 
@@ -380,13 +392,15 @@ Con **hitboxes** attivo, ogni osso diventa un box in ogni fotogramma: un rettang
 
 Dai alle ossa nomi pensati per questo: un osso chiamato `sword` crea una hitbox, un osso chiamato `arm.L` crea una hurtbox.
 
+Le ossa segnate come socket (**Shift+S** in F2) emettono anche un box di tipo numerico `kind` `3` attorno alla coda dell'osso in ogni fotogramma. I fotogrammi con un evento sulla timeline (**Shift+E** in F3) emettono un box evento di tipo numerico `kind` `4` (`HIT`), `5` (`SFX`), `6` (`SPAWN`) o `7` (`CANCEL`).
+
 ## Mettere gli sprite nello sheet
 
 Premi **Invio**. Lo schermo dice `drawing the sprites...` mentre lavora, a tappe: disegno, contorno, colori, poi inserimento nello sheet.
 
 - Gli sprite vanno **sotto ciò che lo sheet ha già**, allargando lo sheet se serve (mai oltre 4096 pixel).
 - Una riga di fotogrammi per direzione: il fotogramma `f` della direzione `d` sta a `x0 + f * size`, `y0 + d * size`.
-- La pagina aggiunge allo sheet una **zona**, col nome del modello e dell'animazione in minuscolo (`model_animation`, fino a 16 caratteri), con il numero di fotogrammi e la velocità (fotogrammi divisi per la durata dell'animazione). Una zona con lo stesso nome viene sostituita. Se era una zona stack, conserva le sue fette quando la nuova zona sta ancora nello sheet.
+- La pagina aggiunge allo sheet una **zona**, col nome del modello e dell'animazione in minuscolo (`model_animation`, fino a 16 caratteri), con il numero di fotogrammi e la velocità (fotogrammi divisi per la durata dell'animazione). Con `naming` impostato su `per dir`, registra una zona per direzione (`_s`, `_e`, ...) con i propri box. Una zona con lo stesso nome viene sostituita. Se era una zona stack, conserva le sue fette quando la nuova zona sta ancora nello sheet.
 - I box sono creati nella sessione dell'editor (sezione BOXES della cartuccia), per la zona, fotogramma per fotogramma (dal fotogramma 1), presi dalla prima direzione. Non è confermato che Ctrl+S li scriva nel file.
 - Una riga in basso mostra la zona e la chiamata `sspr()` per disegnare i fotogrammi.
 
@@ -413,7 +427,7 @@ Rinomina un osso in `sword` in F2, rifai il bake e guarda l'anteprima: il suo bo
 
 ## Cosa fa
 
-**Ctrl+S** scrive il tuo lavoro nel file del progetto. Cambiano solo le sezioni MESH e ANIM (e lo sprite sheet, se ci hai messo degli sprite). Non è confermato se vengano scritte anche le sezioni SPRITES e BOXES (le zone e i box creati nella sessione). Codice del gioco, mappa, copertina e suoni restano byte per byte.
+**Ctrl+S** scrive il tuo lavoro nel file del progetto. Cambiano solo le sezioni MESH e ANIM (e lo sprite sheet, se ci hai messo degli sprite). Quando un modello ha socket sulle ossa o eventi sulla timeline, **Ctrl+S** li salva anche in un commento finale `--@bm_anim_meta` nel codice Lua del progetto senza cambiare la sezione binaria `ANIM`. Non è confermato se vengano scritte anche le sezioni SPRITES e BOXES (le zone e i box creati nella sessione). Il resto del codice del gioco, mappa, copertina e suoni restano byte per byte.
 
 ## Da sapere
 
@@ -470,9 +484,9 @@ Tutte queste chiamate sono nell'API 3D (`docs/api/light3d.md`). L'animazione fa 
 |---|---|
 | `zspr(name, x, y, [frame, flip_x, flip_y, zoom])` | disegna la zona creata da F4; senza `frame` va da sola alla velocità della zona |
 | `zone(name)` | `x, y, w, h, frames, fps, slices` della zona; `slices` è 0 se non è una zona stack |
-| `zboxes(name, [frame, kind])` | i box della zona: `{x, y, w, h, kind, frame}`, con `kind` `"hurt"`, `"hit"` o `"body"` |
+| `zboxes(name, [frame, kind])` | i box della zona: `{x, y, w, h, kind, frame}`, con `kind` `"hurt"`, `"hit"` o `"body"` (o numerico `3` per un socket e `4`..`7` per `HIT`, `SFX`, `SPAWN`, `CANCEL`) |
 
-`zspr` disegna la prima direzione. Per le altre direzioni usa `sspr()` con i numeri della riga in basso in F4.
+`zspr` disegna la prima direzione quando `naming` è `one zone`; per le altre direzioni usa `sspr()` con i numeri della riga in basso in F4. Con `per dir`, ogni direzione è una zona a sé (per esempio `zspr("hero_walk_e", x, y)`).
 
 ## Codice da copiare
 
@@ -575,10 +589,8 @@ Allunga l'animazione con `>` per rallentare la camminata, accorciala con `<` per
 
 ## Cosa bm Animator non fa
 
-- Non ci sono marcatori di evento sulla timeline (un fotogramma di colpo, un suono): il gioco deve contare i fotogrammi da sé.
-- Non ci sono punti di aggancio (socket): la posizione 2D di una mano o di una volata non viene esportata con gli sprite. In 3D usa `bone3d()`.
-- Gli sprite sono disegnati come un blocco unico: non ci sono livelli separati per armature o armi.
-- I nomi degli sprite non hanno suffissi di direzione: una zona per animazione, le direzioni in righe.
+- Non fonde più ossa sullo stesso vertice (ogni angolo segue un solo osso; niente pesatura multi-osso).
+- Non costruisce né modifica le facce e i vertici della mesh (usa bm Studio o bm Mesh per la geometria).
 
 ## Avvertenze
 
